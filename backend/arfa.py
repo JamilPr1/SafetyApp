@@ -26,9 +26,10 @@ from pymongo import ASCENDING, DESCENDING, IndexModel
 load_dotenv(Path(__file__).parent / ".env")
 logger = logging.getLogger("arfa")
 
-db = AsyncIOMotorClient(os.environ["MONGO_URL"], tz_aware=True)[os.environ["DB_NAME"]]
+_mongo_url = os.environ.get("MONGO_URL", "").strip()
+db = AsyncIOMotorClient(_mongo_url, tz_aware=True)[os.environ.get("DB_NAME", "arfa_safety")] if _mongo_url else None
 
-JWT_SECRET = os.environ["JWT_SECRET"]
+JWT_SECRET = os.environ.get("JWT_SECRET", "")
 JWT_ISSUER = os.environ.get("JWT_ISSUER", "arfa-safety-api")
 JWT_ALG = "HS256"
 TOKEN_MINUTES = int(os.environ.get("ACCESS_TOKEN_MINUTES", "10080"))
@@ -844,6 +845,8 @@ async def checkin(user: User):
 # ----------------------------------------------------------------------------- background jobs
 async def run_maintenance_once() -> None:
     """Missed check-ins and the 72-hour location privacy wipe. One pass, no sleep."""
+    if db is None:
+        return
     t = now()
     async for u in db.users.find({"checkin_interval_min": {"$gt": 0}, "missed_alerted": {"$ne": True}}, {"_id": 0}):
         last = u.get("last_checkin_at") or u.get("created_at") or t

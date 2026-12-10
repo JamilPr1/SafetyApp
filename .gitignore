@@ -83,6 +83,7 @@ agenthub/agents/youtube/db
 .expo/
 .metro-cache/
 frontend/dist/
+/public/
 
 memory/test_credentials.md
 

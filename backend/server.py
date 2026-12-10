@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import suppress
 from fastapi import FastAPI, APIRouter, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -30,10 +31,10 @@ from arfa import (  # noqa: E402
     startup_storage,
 )
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+# MongoDB connection. Missing settings must not crash the process, or Vercel cannot serve the web app.
+mongo_url = os.environ.get("MONGO_URL", "").strip()
+client = AsyncIOMotorClient(mongo_url) if mongo_url else None
+db = client[os.environ.get("DB_NAME", "arfa_safety")] if client is not None else None
 
 # One entry per collection: every field a route filters, sorts or dedupes on. Add the index in the same edit as the query.
 INDEXES: dict[str, list[IndexModel]] = {
@@ -48,6 +49,8 @@ INDEXES.update(ARFA_INDEXES)
 
 
 async def ensure_indexes() -> None:
+    if db is None:
+        return
     for collection, models in INDEXES.items():
         for model in models:  # one at a time so a bad spec skips only itself
             try:
@@ -62,7 +65,7 @@ app = FastAPI()
 @app.get("/health", include_in_schema=False)
 @app.head("/health", include_in_schema=False)
 async def health():
-    return {"status": "ok"}
+    return {"status": "ok" if client is not None else "unconfigured"}
 
 # Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
@@ -113,6 +116,15 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+@app.middleware("http")
+async def require_database(request: Request, call_next):
+    if client is None and (request.url.path == "/api" or request.url.path.startswith("/api/")):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Database is not configured. Set MONGO_URL, DB_NAME, and JWT_SECRET."},
+        )
+    return await call_next(request)
+
 # Vercel Cron calls this with GET. Locally the in-process loop covers the same work.
 @app.get("/api/cron/maintenance", include_in_schema=False)
 async def cron_maintenance(request: Request):
@@ -124,21 +136,39 @@ async def cron_maintenance(request: Request):
 
 @app.on_event("startup")
 async def start_index_build():
-    app.state.index_task = asyncio.create_task(ensure_indexes())  # background: a big index build must not block boot
+    app.state.index_task = asyncio.create_task(ensure_indexes()) if db is not None else None
     # A while-loop cannot live inside a Vercel function. Cron hits /api/cron/maintenance instead.
-    app.state.arfa_task = None if os.environ.get("VERCEL") else asyncio.create_task(background_loop())
-    await asyncio.to_thread(startup_storage)
+    app.state.arfa_task = None if os.environ.get("VERCEL") or db is None else asyncio.create_task(background_loop())
+    if client is not None:
+        await asyncio.to_thread(startup_storage)
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
     if app.state.arfa_task is not None:
         app.state.arfa_task.cancel()
-    app.state.index_task.cancel()  # stop a build still running before its client closes
-    with suppress(asyncio.CancelledError):
-        await app.state.index_task
-    client.close()
+    if app.state.index_task is not None:
+        app.state.index_task.cancel()  # stop a build still running before its client closes
+        with suppress(asyncio.CancelledError):
+            await app.state.index_task
+    if client is not None:
+        client.close()
 
-# Expo web export. Registered after API routes so /api keeps priority. Vercel serves the files from the CDN.
+# Expo web export. Registered after API routes so /api keeps priority.
 _WEB_DIST = ROOT_DIR.parent / "frontend" / "dist"
+if not _WEB_DIST.is_dir() and (ROOT_DIR.parent / "public").is_dir():
+    _WEB_DIST = ROOT_DIR.parent / "public"
 if hasattr(app, "frontend") and _WEB_DIST.is_dir():
     app.frontend("/", directory=str(_WEB_DIST), fallback="index.html")
+elif _WEB_DIST.is_dir():
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def web_app(full_path: str):
+        root = _WEB_DIST.resolve()
+        candidate = (root / full_path).resolve() if full_path else root
+        if not str(candidate).startswith(str(root)):
+            raise HTTPException(404)
+        if full_path and candidate.is_file():
+            return FileResponse(candidate)
+        index = root / "index.html"
+        if index.is_file():
+            return FileResponse(index)
+        raise HTTPException(404)
