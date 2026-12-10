@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Share, View } from "react-native";
 import QRCode from "react-native-qrcode-svg";
 import { useQueryClient } from "@tanstack/react-query";
@@ -10,10 +10,16 @@ import { useI18n } from "@/src/i18n";
 import { getPosition, useLocationAccess } from "@/src/location";
 import { Center, MapView, Marker } from "@/src/MapView";
 import { useTheme } from "@/src/theme";
-import { Btn, Card, Field, Screen, T, useDialog } from "@/src/ui";
+import { Btn, Card, Chip, Field, Screen, T, useDialog } from "@/src/ui";
 
 type Stop = { name: string; time: string; lat: number; lng: number; radius: number };
 const KARACHI: Center = { lat: 24.8607, lng: 67.0011, zoom: 11 };
+const DAY_KEYS = ["day_mon", "day_tue", "day_wed", "day_thu", "day_fri", "day_sat", "day_sun"] as const;
+
+function hoursOf(schedule: any) {
+  if (!schedule) return "";
+  return `${schedule.morning_start}–${schedule.morning_end}, ${schedule.afternoon_start}–${schedule.afternoon_end}`;
+}
 
 function CodeCard({ title, hint, code, testID }: { title: string; hint: string; code: string; testID: string }) {
   const { colors } = useTheme();
@@ -54,13 +60,29 @@ export default function VanDetail() {
   const [pin, setPin] = useState<{ lat: number; lng: number } | null>(null);
   const [center, setCenter] = useState<Center>(KARACHI);
   const [busy, setBusy] = useState(false);
+  const [morningStart, setMorningStart] = useState(van?.schedule?.morning_start ?? "07:00");
+  const [morningEnd, setMorningEnd] = useState(van?.schedule?.morning_end ?? "08:15");
+  const [afternoonStart, setAfternoonStart] = useState(van?.schedule?.afternoon_start ?? "13:00");
+  const [afternoonEnd, setAfternoonEnd] = useState(van?.schedule?.afternoon_end ?? "14:30");
+  const [days, setDays] = useState<number[]>(van?.schedule?.days ?? [0, 1, 2, 3, 4]);
+  useEffect(() => {
+    const s = van?.schedule;
+    if (!s) return;
+    setMorningStart(s.morning_start);
+    setMorningEnd(s.morning_end);
+    setAfternoonStart(s.afternoon_start);
+    setAfternoonEnd(s.afternoon_end);
+    setDays(s.days ?? [0, 1, 2, 3, 4]);
+  }, [van?.id, van?.schedule?.proposed_at]);
 
   const list = useMemo<Stop[]>(() => stops ?? van?.stops ?? [], [stops, van]);
   const markers = useMemo<Marker[]>(() => {
     const m: Marker[] = list.map((s, i) => ({ id: `s${i}`, lat: s.lat, lng: s.lng, label: `${i + 1}. ${s.name}`, emoji: "📍", fit: true }));
+    if (van?.home_pin) m.push({ id: "home", lat: van.home_pin.lat, lng: van.home_pin.lng, label: t("home_pin"), emoji: "🏠", fit: true });
+    if (van?.school_pin) m.push({ id: "school", lat: van.school_pin.lat, lng: van.school_pin.lng, label: t("school_pin"), emoji: "🏫", fit: true });
     if (pin) m.push({ id: "pin", lat: pin.lat, lng: pin.lng, label: draft.name || t("new_stop"), emoji: "📌", hot: true });
     return m;
-  }, [list, pin, draft.name, t]);
+  }, [list, pin, draft.name, t, van?.home_pin, van?.school_pin]);
   const circles = useMemo(() => list.map((s) => ({ lat: s.lat, lng: s.lng, radius: s.radius })), [list]);
 
   if (!van) return <Screen testID="van-detail-screen" title={t("vans_trips")} back />;
@@ -84,6 +106,32 @@ export default function VanDetail() {
       await api(`/vans/${van.id}/stops`, { method: "PUT", body: { stops: list } });
       await qc.invalidateQueries({ queryKey: ["vans"] });
       await dialog.alert(t("saved"), t("route_saved"));
+    } catch (e) {
+      fail(e);
+    }
+    setBusy(false);
+  };
+  const savePlace = async (which: "home" | "school") => {
+    if (!pin) return;
+    setBusy(true);
+    try {
+      await api(`/vans/${van.id}/places`, { method: "PUT", body: { [which]: { name: t(which === "home" ? "home_pin" : "school_pin"), lat: pin.lat, lng: pin.lng } } });
+      await qc.invalidateQueries({ queryKey: ["vans"] });
+      await dialog.alert(t("saved"), t("pin_saved"));
+    } catch (e) {
+      fail(e);
+    }
+    setBusy(false);
+  };
+  const proposeHours = async () => {
+    setBusy(true);
+    try {
+      await api(`/vans/${van.id}/schedule`, {
+        method: "PUT",
+        body: { morning_start: morningStart, morning_end: morningEnd, afternoon_start: afternoonStart, afternoon_end: afternoonEnd, days },
+      });
+      await qc.invalidateQueries({ queryKey: ["vans"] });
+      await dialog.alert(t("saved"), t("hours_sent"));
     } catch (e) {
       fail(e);
     }
@@ -127,8 +175,30 @@ export default function VanDetail() {
           {pin ? t("pin_set", { lat: pin.lat.toFixed(4), lng: pin.lng.toFixed(4) }) : t("pin_missing")}
         </T>
         <Btn testID="stop-use-location-button" kind="secondary" icon="crosshairs-gps" title={t("use_my_location")} onPress={useMine} />
+        <Btn testID="save-home-pin" kind="secondary" icon="home" title={t("save_pin_home")} disabled={!pin || busy} onPress={() => savePlace("home")} />
+        <Btn testID="save-school-pin" kind="secondary" icon="school" title={t("save_pin_school")} disabled={!pin || busy} onPress={() => savePlace("school")} />
         <Btn testID="stop-add-button" kind="secondary" icon="plus" title={t("add_stop")} disabled={!pin || !draft.name.trim()} onPress={addStop} />
         <Btn testID="stops-save-button" title={t("save_route")} loading={busy} onPress={saveStops} />
+      </Card> : null}
+      {van.role === "owner" ? <Card testID="school-run-card">
+        <T v="sub">{t("school_run")}</T>
+        <T v="small" color={colors.muted}>{t("school_run_hint")}</T>
+        <T testID="home-pin-status">{t("home_pin")}: {van.home_pin ? `${van.home_pin.lat.toFixed(4)}, ${van.home_pin.lng.toFixed(4)}` : t("pin_missing_place")}</T>
+        <T testID="school-pin-status">{t("school_pin")}: {van.school_pin ? `${van.school_pin.lat.toFixed(4)}, ${van.school_pin.lng.toFixed(4)}` : t("pin_missing_place")}</T>
+        <Field testID="morning-start-input" label={t("morning_start")} value={morningStart} onChangeText={setMorningStart} placeholder="07:00" />
+        <Field testID="morning-end-input" label={t("morning_end")} value={morningEnd} onChangeText={setMorningEnd} placeholder="08:15" />
+        <Field testID="afternoon-start-input" label={t("afternoon_start")} value={afternoonStart} onChangeText={setAfternoonStart} placeholder="13:00" />
+        <Field testID="afternoon-end-input" label={t("afternoon_end")} value={afternoonEnd} onChangeText={setAfternoonEnd} placeholder="14:30" />
+        <T v="small">{t("school_days")}</T>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          {DAY_KEYS.map((key, index) => (
+            <Chip key={key} testID={`school-day-${index}`} title={t(key)} active={days.includes(index)} onPress={() => setDays(days.includes(index) ? days.filter((d) => d !== index) : [...days, index])} />
+          ))}
+        </View>
+        <T v="small" testID="schedule-status" color={colors.muted}>
+          {van.schedule?.status === "pending" ? t("schedule_pending", { hours: hoursOf(van.schedule) }) : van.schedule?.status === "accepted" ? t("schedule_accepted", { hours: hoursOf(van.schedule) }) : van.schedule?.status === "declined" ? t("schedule_declined") : t("schedule_none")}
+        </T>
+        <Btn testID="propose-hours-button" title={t("propose_hours")} loading={busy} disabled={!van.home_pin || !van.school_pin || days.length === 0} onPress={proposeHours} />
       </Card> : null}
       {van.role === "owner" ? <Btn testID="van-delete-button" kind="ghost" icon="delete-outline" title={t("delete_van_title")} onPress={remove} /> : null}
     </Screen>

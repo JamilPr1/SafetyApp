@@ -1,13 +1,13 @@
-import React, { useEffect } from "react";
-import { View } from "react-native";
+import React, { useEffect, useRef } from "react";
+import { AppState, View } from "react-native";
 import { Tabs } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { flushQueue } from "@/src/api";
+import { api, flushQueue } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { useVans } from "@/src/hooks";
 import { useI18n } from "@/src/i18n";
-import { useTracker } from "@/src/location";
+import { getPosition, useTracker } from "@/src/location";
 import { useTheme } from "@/src/theme";
 import { Icon } from "@/src/ui";
 
@@ -18,6 +18,24 @@ function Trackers() {
   const trip = data?.vans.find((v) => v.role === "driver" && v.trip_active);
   useTracker(!!trip, `/vans/${trip?.id}/location`);
   useTracker(!!user?.share_location, "/location");
+  const tripId = trip?.id as string | undefined;
+  const told = useRef<string | null>(null);
+  useEffect(() => {
+    if (!tripId) return;
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        told.current = null;
+        return;
+      }
+      if (told.current === tripId) return;
+      told.current = tripId;
+      void (async () => {
+        const fix = await getPosition();
+        await api(`/vans/${tripId}/tracking-stopped`, { method: "POST", body: fix ? { lat: fix.lat, lng: fix.lng } : {} }).catch(() => {});
+      })();
+    });
+    return () => sub.remove();
+  }, [tripId]);
   useEffect(() => {
     const id = setInterval(flushQueue, 30000);
     return () => clearInterval(id);

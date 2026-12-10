@@ -393,6 +393,12 @@ PUSH_TEXT = {
     "child_dropped": ("Child dropped off", "{name} got off {van}."),
     "sos": ("EMERGENCY!", "{name} pressed SOS. Open the app to see the last location."),
     "lost": ("Pilgrim needs help", "{name} is lost and needs help. Open the app to see the last location."),
+    "schedule_proposed": ("School-run hours", "{van}: the parent proposed {hours}. Open the app and accept if you agree."),
+    "schedule_start": ("Start the school run", "{van}: you agreed to {hours}. Start the trip when you pick up the child."),
+    "schedule_accepted": ("Driver accepted", "{name} accepted the school-run hours for {van}."),
+    "tracking_stopped": ("Driver closed the app", "{van} stopped sharing. This alert has the last location."),
+    "school_arrived": ("Van reached school", "{van} arrived at school. Sharing for this run is off."),
+    "home_arrived": ("Van reached home", "{van} arrived home. Sharing for this run is off."),
     "checkin_ok": ("I'm OK", "{name} checked in: I'm OK."),
     "checkin_missed": ("Missed check-in", "{name} missed a scheduled check-in."),
 }
@@ -409,29 +415,34 @@ async def emit(kind: str, actor_id: str, recipients: set, params: dict, loc: dic
     if others:
         title, msg = PUSH_TEXT[kind]
         try:
-            await send_push(others, {"title": title, "message": msg.format(**{"name": "", "van": "", "stop": "", **params}),
+            filled = {"name": "", "van": "", "stop": "", "hours": "", **params}
+            await send_push(others, {"title": title, "message": msg.format(**filled),
                                      "action_url": "/alerts"}, idempotency_key=alert["id"])
         except Exception as exc:  # noqa: BLE001
             logger.warning("Push failed (non-blocking): %s", exc)
-        if kind in {"sos", "lost", "trip_started", "child_boarded", "child_dropped"}:
+        if kind in {"sos", "lost", "trip_started", "child_boarded", "child_dropped", "schedule_proposed", "schedule_start", "tracking_stopped", "school_arrived", "home_arrived"}:
             try:
-                await notify_whatsapp(others, f"{title}. {msg.format(**{'name': '', 'van': '', 'stop': '', **params})}")
+                await notify_whatsapp(others, f"{title}. {msg.format(**filled)}")
             except Exception as exc:  # noqa: BLE001
                 logger.warning("WhatsApp failed (non-blocking): %s", exc)
     return alert
 
 
-async def notify_whatsapp(user_ids: list[str], text: str) -> None:
+async def notify_whatsapp(user_ids: list[str], text: str, extra_phones: list[str] | None = None) -> None:
     """Meta WhatsApp Cloud API. No-op until WHATSAPP_TOKEN and WHATSAPP_PHONE_ID are set."""
     token = os.environ.get("WHATSAPP_TOKEN", "").strip()
     phone_id = os.environ.get("WHATSAPP_PHONE_ID", "").strip()
-    if not token or not phone_id or not user_ids:
+    if not token or not phone_id or (not user_ids and not extra_phones):
         return
-    rows = await db.users.find({"id": {"$in": user_ids}}, {"_id": 0, "phone": 1}).to_list(100)
+    rows = await db.users.find({"id": {"$in": user_ids}}, {"_id": 0, "phone": 1}).to_list(100) if user_ids else []
     phones = []
     for row in rows:
         digits = re.sub(r"\D", "", row.get("phone") or "")
         if len(digits) >= 10:
+            phones.append(digits)
+    for raw in extra_phones or []:
+        digits = re.sub(r"\D", "", raw or "")
+        if len(digits) >= 10 and digits not in phones:
             phones.append(digits)
     if not phones:
         return
@@ -669,6 +680,66 @@ async def get_van(van_id: str, user: dict, *roles: str) -> dict:
     return v
 
 
+PKT = timezone(timedelta(hours=5))  # Pakistan Standard Time, no daylight saving
+
+
+def _hhmm(value: str) -> str:
+    if not re.fullmatch(r"\d{2}:\d{2}", value or ""):
+        raise HTTPException(422, "Use times like 07:00")
+    hour, minute = int(value[:2]), int(value[3:])
+    if hour > 23 or minute > 59:
+        raise HTTPException(422, "Use times like 07:00")
+    return value
+
+
+def hours_label(schedule: dict) -> str:
+    return f"{schedule['morning_start']}–{schedule['morning_end']}, {schedule['afternoon_start']}–{schedule['afternoon_end']}"
+
+
+def window_open(schedule: dict | None, which: str, moment: datetime | None = None) -> bool:
+    if not schedule or schedule.get("status") != "accepted":
+        return False
+    local = (moment or now()).astimezone(PKT)
+    if local.weekday() not in schedule.get("days", []):
+        return False
+    hm = f"{local.hour:02d}:{local.minute:02d}"
+    return schedule[f"{which}_start"] <= hm <= schedule[f"{which}_end"]
+
+
+def pin_view(pin: dict | None) -> dict | None:
+    if not pin:
+        return None
+    return {"name": pin.get("name", ""), "lat": pin["lat"], "lng": pin["lng"]}
+
+
+async def tell_driver(v: dict, kind: str, actor_id: str) -> None:
+    driver_id = v.get("driver_id")
+    if not driver_id or not v.get("schedule"):
+        return
+    await emit(kind, actor_id, {driver_id}, {"van": v["vehicle_id"], "hours": hours_label(v["schedule"])}, None)
+    owner = await db.users.find_one({"id": v["owner_id"]}, {"_id": 0, "name": 1})
+    text = {
+        "schedule_proposed": f"{v['vehicle_id']}: school-run hours {hours_label(v['schedule'])} are waiting for your acceptance. Location is shared only during a trip you start.",
+        "schedule_start": f"{v['vehicle_id']}: you agreed to {hours_label(v['schedule'])}. Start the trip when you pick up the child.",
+    }[kind]
+    await db.messages.insert_one({"id": new_id(), "scope": "van", "scope_id": v["id"], "sender_id": actor_id,
+                                  "sender_name": (owner or {}).get("name", "Parent"), "body": text, "created_at": now()})
+    driver = await db.users.find_one({"id": driver_id}, {"_id": 0, "phone": 1})
+    if not (driver or {}).get("phone") and v.get("driver_phone"):
+        title, msg = PUSH_TEXT[kind]
+        notice = f"{title}. {msg.format(name='', van=v['vehicle_id'], stop='', hours=hours_label(v['schedule']))}"
+        try:
+            await notify_whatsapp([], notice, [v["driver_phone"]])
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("WhatsApp failed (non-blocking): %s", exc)
+
+
+async def close_trip(v: dict, actor_id: str, kind: str, loc: dict | None) -> None:
+    await db.vans.update_one({"id": v["id"]}, {"$set": {"trip_active": False, "trip_ended_at": now(), "tracking_paused_at": None},
+                                               "$unset": {"last_location": ""}})
+    await emit(kind, actor_id, van_audience(v), {"van": v["vehicle_id"]}, loc)
+
+
 async def van_view(v: dict, uid: str) -> dict:
     role = van_role(v, uid)
     # Driver sees every child on the van (name and status only); the family sees only the owner's children.
@@ -678,8 +749,11 @@ async def van_view(v: dict, uid: str) -> dict:
     out = {"id": v["id"], "vehicle_id": v["vehicle_id"], "plate": v.get("plate", ""), "role": role,
            "driver_name": driver["name"] if driver else None,
            "trip_active": v.get("trip_active", False), "trip_started_at": v.get("trip_started_at"),
-           "trip_ended_at": v.get("trip_ended_at"), "last_location": v.get("last_location"),
-           "stops": v.get("stops", []),
+           "trip_ended_at": v.get("trip_ended_at"),
+           "last_location": v.get("last_location") if v.get("trip_active") else None,
+           "tracking_paused": bool(v.get("tracking_paused_at")),
+           "home_pin": pin_view(v.get("home_pin")), "school_pin": pin_view(v.get("school_pin")),
+           "schedule": v.get("schedule"), "stops": v.get("stops", []),
            "children": [{"id": k["id"], "name": k["name"], "status": k.get("status", "waiting")} for k in kids]}
     if role == "owner":
         out.update(van_code=v["van_code"], invite_code=v["invite_code"], driver_phone=v.get("driver_phone", ""))
@@ -729,7 +803,16 @@ async def join_van(body: CodeIn, user: User):
         need_role(user, "driver")
         if v.get("driver_id") and v["driver_id"] != uid:
             raise HTTPException(409, "This van already has a driver")
+        new_driver = v.get("driver_id") != uid
         await db.vans.update_one({"id": v["id"]}, {"$set": {"driver_id": uid}})
+        if new_driver and v.get("schedule") and v["schedule"].get("status") == "accepted":
+            v["schedule"]["status"] = "pending"
+            v["schedule"]["accepted_at"] = None
+            v["schedule"]["accepted_by"] = None
+            await db.vans.update_one({"id": v["id"]}, {"$set": {"schedule": v["schedule"]}})
+        if new_driver and v.get("schedule") and v.get("schedule", {}).get("status") == "pending":
+            v["driver_id"] = uid
+            await tell_driver(v, "schedule_proposed", v["owner_id"])
     else:
         v = await db.vans.find_one({"invite_code": code}, {"_id": 0})
         if not v:
@@ -740,11 +823,94 @@ async def join_van(body: CodeIn, user: User):
     return await van_view(await get_van(v["id"], user), uid)
 
 
+class PinIn(BaseModel):
+    name: str = Field(default="", max_length=60)
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+
+
+class PlacesIn(BaseModel):
+    home: Optional[PinIn] = None
+    school: Optional[PinIn] = None
+
+
+class ScheduleIn(BaseModel):
+    morning_start: str
+    morning_end: str
+    afternoon_start: str
+    afternoon_end: str
+    days: list[int] = Field(min_length=1, max_length=7)
+
+
+def place_dict(pin: PinIn, fallback: str) -> dict:
+    return {"name": pin.name.strip() or fallback, "lat": pin.lat, "lng": pin.lng}
+
+
+@router.put("/vans/{van_id}/places")
+async def set_places(van_id: str, body: PlacesIn, user: User):
+    v = await get_van(van_id, user, "owner")
+    upd = {}
+    if body.home:
+        upd["home_pin"] = place_dict(body.home, "Home")
+    if body.school:
+        upd["school_pin"] = place_dict(body.school, "School")
+    if upd:
+        await db.vans.update_one({"id": v["id"]}, {"$set": upd})
+    return await van_view(await get_van(van_id, user), user["id"])
+
+
+@router.put("/vans/{van_id}/schedule")
+async def propose_schedule(van_id: str, body: ScheduleIn, user: User):
+    v = await get_van(van_id, user, "owner")
+    if not v.get("home_pin") or not v.get("school_pin"):
+        raise HTTPException(422, "Set the home and school pins first")
+    days = sorted({d for d in body.days if 0 <= d <= 6})
+    if not days:
+        raise HTTPException(422, "Choose at least one school day")
+    schedule = {
+        "morning_start": _hhmm(body.morning_start), "morning_end": _hhmm(body.morning_end),
+        "afternoon_start": _hhmm(body.afternoon_start), "afternoon_end": _hhmm(body.afternoon_end),
+        "days": days, "status": "pending", "proposed_at": now(), "accepted_at": None,
+    }
+    await db.vans.update_one({"id": v["id"]}, {"$set": {"schedule": schedule}})
+    v["schedule"] = schedule
+    await tell_driver(v, "schedule_proposed", user["id"])
+    return await van_view(await get_van(van_id, user), user["id"])
+
+
+@router.post("/vans/{van_id}/schedule/accept")
+async def accept_schedule(van_id: str, user: User):
+    v = await get_van(van_id, user, "driver")
+    schedule = v.get("schedule")
+    if not schedule or schedule.get("status") not in {"pending", "accepted"}:
+        raise HTTPException(404, "There is no school-run proposal to accept")
+    schedule["status"] = "accepted"
+    schedule["accepted_at"] = now()
+    schedule["accepted_by"] = user["id"]
+    await db.vans.update_one({"id": v["id"]}, {"$set": {"schedule": schedule}})
+    v["schedule"] = schedule
+    await tell_driver(v, "schedule_start", v["owner_id"])
+    await emit("schedule_accepted", user["id"], van_audience(v) - {user["id"]}, {"van": v["vehicle_id"], "name": user["name"], "hours": hours_label(schedule)}, None)
+    return await van_view(await get_van(van_id, user), user["id"])
+
+
+@router.post("/vans/{van_id}/schedule/decline")
+async def decline_schedule(van_id: str, user: User):
+    v = await get_van(van_id, user, "driver")
+    schedule = v.get("schedule")
+    if not schedule:
+        raise HTTPException(404, "There is no school-run proposal")
+    schedule["status"] = "declined"
+    schedule["accepted_at"] = None
+    await db.vans.update_one({"id": v["id"]}, {"$set": {"schedule": schedule}})
+    return await van_view(await get_van(van_id, user), user["id"])
+
+
 @router.post("/vans/{van_id}/trip/start")
 async def start_trip(van_id: str, user: User):
     v = await get_van(van_id, user, "driver")
     await db.vans.update_one({"id": van_id}, {"$set": {"trip_active": True, "trip_started_at": now(),
-                                                      "trip_ended_at": None, "stop_state": {}}})
+                                                      "trip_ended_at": None, "tracking_paused_at": None, "stop_state": {}}})
     await db.children.update_many({"van_id": van_id}, {"$set": {"status": "waiting"}})
     await emit("trip_started", user["id"], van_audience(v), {"van": v["vehicle_id"]}, v.get("last_location"))
     return await van_view(await get_van(van_id, user), user["id"])
@@ -753,9 +919,33 @@ async def start_trip(van_id: str, user: User):
 @router.post("/vans/{van_id}/trip/end")
 async def end_trip(van_id: str, user: User):
     v = await get_van(van_id, user, "driver")
-    await db.vans.update_one({"id": van_id}, {"$set": {"trip_active": False, "trip_ended_at": now()}})
-    await emit("trip_ended", user["id"], van_audience(v), {"van": v["vehicle_id"]}, v.get("last_location"))
+    await close_trip(v, user["id"], "trip_ended", v.get("last_location"))
     return await van_view(await get_van(van_id, user), user["id"])
+
+
+class StoppedIn(BaseModel):
+    lat: Optional[float] = Field(None, ge=-90, le=90)
+    lng: Optional[float] = Field(None, ge=-180, le=180)
+
+
+@router.post("/vans/{van_id}/tracking-stopped")
+async def tracking_stopped(van_id: str, body: StoppedIn, user: User):
+    """The driver left the app during a trip. Parents keep the last pin and are told sharing stopped."""
+    v = await get_van(van_id, user, "driver")
+    if not v.get("trip_active"):
+        return {"ok": True}
+    paused = v.get("tracking_paused_at")
+    if paused is not None and getattr(paused, "tzinfo", None) is None:
+        paused = paused.replace(tzinfo=timezone.utc)
+    if paused and now() - paused < timedelta(minutes=2):
+        return {"ok": True}
+    loc = {"lat": body.lat, "lng": body.lng, "ts": now()} if body.lat is not None and body.lng is not None else v.get("last_location")
+    upd = {"tracking_paused_at": now()}
+    if loc:
+        upd["last_location"] = loc
+    await db.vans.update_one({"id": v["id"]}, {"$set": upd})
+    await emit("tracking_stopped", user["id"], van_audience(v) - {user["id"]}, {"van": v["vehicle_id"]}, loc)
+    return {"ok": True}
 
 
 @router.post("/vans/{van_id}/location")
@@ -776,7 +966,19 @@ async def van_location(van_id: str, body: PointsIn, user: User):
             state[s["id"]], kind = "approaching", "stop_approaching"
         if kind:
             await emit(kind, user["id"], van_audience(v), {"van": v["vehicle_id"], "stop": s["name"]}, loc)
-    await db.vans.update_one({"id": van_id}, {"$set": {"last_location": loc, "stop_state": state}})
+    schedule = v.get("schedule")
+    school, home = v.get("school_pin"), v.get("home_pin")
+    if school and window_open(schedule, "morning") and state.get("school") != "arrived" and haversine_m(p.lat, p.lng, school["lat"], school["lng"]) <= 150:
+        state["school"] = "arrived"
+        await db.vans.update_one({"id": van_id}, {"$set": {"last_location": loc, "stop_state": state, "tracking_paused_at": None}})
+        await close_trip(v, user["id"], "school_arrived", loc)
+        return {"ok": True}
+    if home and window_open(schedule, "afternoon") and state.get("home") != "arrived" and haversine_m(p.lat, p.lng, home["lat"], home["lng"]) <= 150:
+        state["home"] = "arrived"
+        await db.vans.update_one({"id": van_id}, {"$set": {"last_location": loc, "stop_state": state, "tracking_paused_at": None}})
+        await close_trip(v, user["id"], "home_arrived", loc)
+        return {"ok": True}
+    await db.vans.update_one({"id": van_id}, {"$set": {"last_location": loc, "stop_state": state, "tracking_paused_at": None}})
     return {"ok": True}
 
 

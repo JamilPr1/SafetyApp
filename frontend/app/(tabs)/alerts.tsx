@@ -18,6 +18,12 @@ const ICONS: Record<string, IconName> = {
   lost: "alert-octagon",
   checkin_ok: "check-circle",
   checkin_missed: "clock-alert-outline",
+  schedule_proposed: "clock-outline",
+  schedule_start: "play-circle-outline",
+  schedule_accepted: "check-circle",
+  tracking_stopped: "map-marker-off",
+  school_arrived: "school",
+  home_arrived: "home",
 };
 const URGENT = ["sos", "lost", "checkin_missed"];
 

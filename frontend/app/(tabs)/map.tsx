@@ -31,6 +31,21 @@ function Empty({ icon, title, body, cta, onPress, testID }: { icon: IconName; ti
   );
 }
 
+function inSchoolWindow(schedule: any): boolean {
+  if (!schedule || schedule.status !== "accepted") return false;
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Karachi", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date());
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  const weekday = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 }[part("weekday")];
+  if (weekday === undefined || !schedule.days?.includes(weekday)) return false;
+  const hm = `${part("hour").padStart(2, "0")}:${part("minute").padStart(2, "0")}`;
+  const inside = (start: string, end: string) => hm >= start && hm <= end;
+  return inside(schedule.morning_start, schedule.morning_end) || inside(schedule.afternoon_start, schedule.afternoon_end);
+}
+
+function hoursOf(schedule: any) {
+  return `${schedule.morning_start}–${schedule.morning_end}, ${schedule.afternoon_start}–${schedule.afternoon_end}`;
+}
+
 function VanMap() {
   const { t } = useI18n();
   const { colors } = useTheme();
@@ -48,9 +63,11 @@ function VanMap() {
   const markers = useMemo<Marker[]>(() => {
     if (!van) return [];
     const m: Marker[] = van.stops.map((s: any) => ({ id: s.id, lat: s.lat, lng: s.lng, label: s.time ? `${s.name} · ${s.time}` : s.name, emoji: "📍", fit: true }));
-    if (van.last_location) m.push({ id: "van", lat: van.last_location.lat, lng: van.last_location.lng, label: van.vehicle_id, emoji: "🚐", hot: van.trip_active, fit: true });
+    if (van.home_pin) m.push({ id: "home", lat: van.home_pin.lat, lng: van.home_pin.lng, label: t("home_pin"), emoji: "🏠", fit: true });
+    if (van.school_pin) m.push({ id: "school", lat: van.school_pin.lat, lng: van.school_pin.lng, label: t("school_pin"), emoji: "🏫", fit: true });
+    if (van.last_location) m.push({ id: "van", lat: van.last_location.lat, lng: van.last_location.lng, label: van.tracking_paused ? t("tracking_paused_note") : van.vehicle_id, emoji: "🚐", hot: van.trip_active && !van.tracking_paused, fit: true });
     return m;
-  }, [van]);
+  }, [van, t]);
   const circles = useMemo(() => (van?.stops ?? []).map((s: any) => ({ lat: s.lat, lng: s.lng, radius: s.radius })), [van]);
 
   if (isLoading) return <ActivityIndicator style={{ flex: 1 }} size="large" color={colors.brandPrimary} />;
@@ -92,9 +109,22 @@ function VanMap() {
             {van.driver_name ? ` · ${t("driver")}: ${van.driver_name}` : ""}
           </T>
           <T v="small" color={colors.muted}>
-            {t("last_known_note")}
+            {van.tracking_paused ? t("tracking_paused_note") : t("last_known_note")}
           </T>
         </Card>
+        {isDriver && van.schedule?.status === "pending" ? (
+          <Card testID="driver-consent-card">
+            <T v="sub">{t("driver_consent_title")}</T>
+            <T v="small" color={colors.muted}>{t("driver_consent_body", { hours: hoursOf(van.schedule) })}</T>
+            <Btn testID="accept-hours-button" title={t("accept_hours")} loading={busy} onPress={() => act(`/vans/${van.id}/schedule/accept`)} />
+            <Btn testID="decline-hours-button" kind="secondary" title={t("decline_hours")} loading={busy} onPress={() => act(`/vans/${van.id}/schedule/decline`)} />
+          </Card>
+        ) : null}
+        {isDriver && van.schedule?.status === "accepted" && !van.trip_active ? (
+          <Card testID="start-window-card">
+            <T v="small">{inSchoolWindow(van.schedule) ? t("start_window_now") : t("start_window_hint")}</T>
+          </Card>
+        ) : null}
         {isDriver ? (
           van.trip_active ? (
             <Btn testID="end-trip-button" kind="danger" icon="stop-circle-outline" title={t("end_trip")} loading={busy} onPress={() => act(`/vans/${van.id}/trip/end`)} />

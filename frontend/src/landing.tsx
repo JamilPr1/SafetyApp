@@ -14,6 +14,10 @@ const hero = require("../assets/images/landing/hero.jpg");
 const umrah = require("../assets/images/landing/umrah.jpg");
 const family = require("../assets/images/landing/family.jpg");
 const driver = require("../assets/images/landing/driver.jpg");
+const offerVan = require("../assets/images/landing/offer-van.jpg");
+const offerUmrah = require("../assets/images/landing/offer-umrah.jpg");
+const offerSos = require("../assets/images/landing/offer-sos.jpg");
+const offerMonitor = require("../assets/images/landing/offer-monitor.jpg");
 const mark = require("../assets/images/landing/mark.png");
 
 const STORIES = [
@@ -23,10 +27,10 @@ const STORIES = [
 ] as const;
 
 const OFFERS = [
-  { photo: driver, title: "land_van", body: "land_van_body" },
-  { photo: umrah, title: "land_umrah", body: "land_umrah_body" },
-  { photo: family, title: "land_sos", body: "land_sos_body" },
-  { photo: hero, title: "land_pro_title", body: "land_pro_body" },
+  { photo: offerVan, title: "land_van", body: "land_van_body" },
+  { photo: offerUmrah, title: "land_umrah", body: "land_umrah_body" },
+  { photo: offerSos, title: "land_sos", body: "land_sos_body" },
+  { photo: offerMonitor, title: "land_pro_title", body: "land_pro_body" },
 ] as const;
 
 function StoreCard({ title, url, testID }: { title: string; url: string; testID: string }) {
