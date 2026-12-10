@@ -37,6 +37,17 @@ export default function Profile() {
     setBusy(false);
   };
 
+  if (user?.role === "child") {
+    return (
+      <Screen testID="profile-screen" title={t("profile_medical")} back>
+        <Card>
+          <T v="sub">{user.name}</T>
+          <T color={colors.muted}>{t("child_locked")}</T>
+        </Card>
+      </Screen>
+    );
+  }
+
   return (
     <Screen testID="profile-screen" title={t("profile_medical")} back>
       <Card>

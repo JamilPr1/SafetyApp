@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { View } from "react-native";
 import { useRouter } from "expo-router";
 
@@ -6,7 +6,8 @@ import { ApiError } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { useI18n } from "@/src/i18n";
 import { useTheme } from "@/src/theme";
-import { Btn, Field, Icon, Screen, T } from "@/src/ui";
+import { storage } from "@/src/utils/storage";
+import { Btn, Card, Field, Icon, Screen, T } from "@/src/ui";
 
 export default function Login() {
   const { signIn } = useAuth();
@@ -17,6 +18,10 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [managed, setManaged] = useState(false);
+  useEffect(() => {
+    storage.getItem("managed_device", false).then((v) => setManaged(v === true));
+  }, []);
 
   const submit = async () => {
     setError("");
@@ -43,15 +48,22 @@ export default function Login() {
           {t("login_title")}
         </T>
       </View>
-      <Field testID="login-email-input" label={t("email")} value={email} onChangeText={setEmail} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="email" inputMode="email" textContentType="emailAddress" />
-      <Field testID="login-password-input" label={t("password")} value={password} onChangeText={setPassword} secureTextEntry onSubmitEditing={submit} />
+      {managed ? (
+        <Card>
+          <T testID="login-managed-note">{t("managed_device_block")}</T>
+          <Btn testID="login-child-link" title={t("child_login_link")} onPress={() => router.push("/child-login")} />
+        </Card>
+      ) : null}
+      {managed ? null : <Field testID="login-email-input" label={t("email")} value={email} onChangeText={setEmail} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="email" inputMode="email" textContentType="emailAddress" />}
+      {managed ? null : <Field testID="login-password-input" label={t("password")} value={password} onChangeText={setPassword} secureTextEntry onSubmitEditing={submit} />}
       {error ? (
         <T testID="login-error" color={colors.error}>
           {error}
         </T>
       ) : null}
-      <Btn testID="login-submit-button" title={t("login")} loading={busy} disabled={!email || !password} onPress={submit} />
-      <Btn testID="login-register-link" kind="ghost" title={t("create_account")} onPress={() => router.replace("/register")} />
+      {managed ? null : <Btn testID="login-submit-button" title={t("login")} loading={busy} disabled={!email || !password} onPress={submit} />}
+      {managed ? null : <Btn testID="login-register-link" kind="ghost" title={t("create_account")} onPress={() => router.replace("/register")} />}
+      {managed ? null : <Btn testID="login-child-link" kind="ghost" title={t("child_login_link")} onPress={() => router.push("/child-login")} />}
       <Btn testID="login-language-button" kind="ghost" icon="translate" title={lang === "en" ? "اردو" : "English"} onPress={() => setLang(lang === "en" ? "ur" : "en")} />
     </Screen>
   );

@@ -101,7 +101,7 @@ export default function Sos() {
       <Btn testID="im-ok-button" icon="check-circle" title={t("im_ok")} loading={busy === "ok"} onPress={checkin} style={{ minHeight: 64 }} />
       <Btn testID="sms-button" kind="secondary" icon="message-text" title={t("sms_fallback")} onPress={sms} />
 
-      <Card>
+      {user?.role === "child" ? null : <Card>
         <T v="sub">{t("scheduled_checkins")}</T>
         <T v="small" color={colors.muted}>
           {t("scheduled_hint")}
@@ -111,7 +111,7 @@ export default function Sos() {
             <Chip key={m} testID={`checkin-interval-${m}`} title={m === 0 ? t("off") : m < 60 ? t("n_min", { n: m }) : t("n_hours", { n: m / 60 })} active={(user?.checkin_interval_min ?? 0) === m} onPress={() => setInterval(m)} />
           ))}
         </View>
-      </Card>
+      </Card>}
 
       <Card>
         <T v="sub">{t("emergency_numbers")}</T>

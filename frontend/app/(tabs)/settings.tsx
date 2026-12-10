@@ -28,6 +28,34 @@ export default function Settings() {
   };
   const call = (n: string) => Linking.openURL(`tel:${n}`).catch(() => {});
 
+  if (user?.role === "child") {
+    return (
+      <Screen testID="settings-screen" title={t("tab_settings")} profile>
+        <Card>
+          <T v="sub">{user.name}</T>
+          <T color={colors.muted}>{t("child_locked")}</T>
+        </Card>
+        <Card>
+          <T bold>{t("language")}</T>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Chip testID="settings-lang-en" title="English" active={lang === "en"} onPress={() => setLang("en")} />
+            <Chip testID="settings-lang-ur" title="اردو" active={lang === "ur"} onPress={() => setLang("ur")} />
+          </View>
+        </Card>
+        <Card>
+          <T bold>{t("emergency_numbers")}</T>
+          <Row testID="settings-call-15" icon="phone" title={`${t("pk_police")} — 15`} onPress={() => call("15")} />
+          <Row testID="settings-call-1122" icon="phone" title={`${t("pk_rescue")} — 1122`} onPress={() => call("1122")} />
+          <Row testID="settings-call-999" icon="phone" title={`${t("sa_police")} — 999`} onPress={() => call("999")} />
+          <Row testID="settings-call-998" icon="phone" title={`${t("sa_civil")} — 998`} onPress={() => call("998")} />
+        </Card>
+        <Card>
+          <Row testID="settings-logout" icon="logout" title={t("logout")} onPress={signOut} />
+        </Card>
+      </Screen>
+    );
+  }
+
   return (
     <Screen testID="settings-screen" title={t("tab_settings")} profile>
       <Card>
@@ -45,9 +73,10 @@ export default function Settings() {
       </Card>
       <Card>
         <Row testID="settings-profile" icon="card-account-details" title={t("profile_medical")} onPress={() => router.push("/profile")} />
-        {user?.role === "parent" ? <Row testID="settings-children" icon="human-child" title={t("my_children")} onPress={() => router.push("/children")} /> : null}
+        <Row testID="settings-family" icon="account-group" title={t("my_family")} subtitle={t("my_family_hint")} onPress={() => router.push("/family")} />
+        <Row testID="settings-children" icon="human-child" title={t("my_children")} onPress={() => router.push("/children")} />
         <Row testID="settings-vans" icon="van-passenger" title={t("vans_trips")} subtitle={t("vans_trips_hint")} onPress={() => router.push("/vans")} />
-        <Row testID="settings-services" icon="shield-check" title={t("services_title")} subtitle={user?.pro ? t("service_monitor") : t("service_umrah")} onPress={() => router.push("/services")} />
+        <Row testID="settings-services" icon="shield-check" title={t("services_title")} subtitle={t("seats_free_note")} onPress={() => router.push("/services")} />
       </Card>
       <Card>
         <T bold>{t("emergency_numbers")}</T>

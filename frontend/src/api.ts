@@ -7,7 +7,7 @@ export const BACKEND = process.env.EXPO_PUBLIC_BACKEND_URL ?? "";
 export const BASE = `${BACKEND}/api`;
 export const TOKEN_KEY = "auth_token";
 const QUEUE_KEY = "offline_queue";
-const CACHE_PATHS = ["/auth/me", "/vans", "/group", "/alerts", "/children"];
+const CACHE_PATHS = ["/auth/me", "/vans", "/group", "/family", "/alerts", "/children"];
 
 let token = "";
 let onUnauthorized: () => void = () => {};

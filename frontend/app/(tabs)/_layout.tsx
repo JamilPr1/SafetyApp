@@ -19,7 +19,19 @@ function Trackers() {
   useTracker(!!trip, `/vans/${trip?.id}/location`);
   useTracker(!!user?.share_location, "/location");
   const tripId = trip?.id as string | undefined;
+  const childOn = user?.role === "child" && !!user.share_location;
   const told = useRef<string | null>(null);
+  useEffect(() => {
+    if (!childOn) return;
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") return;
+      void (async () => {
+        const fix = await getPosition();
+        await api("/device/away", { method: "POST", body: fix ? { lat: fix.lat, lng: fix.lng } : {} }).catch(() => {});
+      })();
+    });
+    return () => sub.remove();
+  }, [childOn]);
   useEffect(() => {
     if (!tripId) return;
     const sub = AppState.addEventListener("change", (state) => {

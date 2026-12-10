@@ -8,7 +8,7 @@ import { api, apiCached, clearLocalData, flushQueue, setToken, setUnauthorizedHa
 import { queryClient } from "@/src/query-client";
 import { storage } from "@/src/utils/storage";
 
-export type Role = "parent" | "driver" | "pilgrim";
+export type Role = "parent" | "driver" | "pilgrim" | "child";
 export type Contact = { name: string; phone: string };
 export type User = {
   id: string;
@@ -19,6 +19,7 @@ export type User = {
   emergency_contacts: Contact[];
   medical: { blood_type: string; allergies: string; conditions: string };
   share_location: boolean;
+  tracking_paused?: boolean;
   checkin_interval_min: number;
   last_checkin_at?: string | null;
   pro?: boolean;
@@ -31,6 +32,7 @@ type Auth = {
   user: User | null;
   loading: boolean;
   signIn: (email: string, password: string) => Promise<void>;
+  signInChild: (code: string, password: string) => Promise<void>;
   register: (input: RegisterInput) => Promise<void>;
   signOut: () => Promise<void>;
   setUser: (u: User) => void;
@@ -105,7 +107,11 @@ export function AuthProvider({ children }: PropsWithChildren) {
     async (email: string, password: string) => start(await api("/auth/login", { form: { username: email.trim().toLowerCase(), password } })),
     [start],
   );
+  const signInChild = useCallback(async (code: string, password: string) => {
+    await start(await api("/auth/child", { body: { code: code.trim().toUpperCase(), password } }));
+    await storage.setItem("managed_device", true);
+  }, [start]);
   const register = useCallback(async (input: RegisterInput) => start(await api("/auth/register", { body: input })), [start]);
 
-  return <AuthContext.Provider value={{ user, loading, signIn, register, signOut, setUser }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ user, loading, signIn, signInChild, register, signOut, setUser }}>{children}</AuthContext.Provider>;
 }

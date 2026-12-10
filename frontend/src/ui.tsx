@@ -156,8 +156,8 @@ export function Screen({ title, back, profile, scroll = true, wide, children, te
   const router = useRouter();
   const s = useStyles();
   const { width } = useWindowDimensions();
-  const pad = width < 380 ? 12 : 20;
-  const max = wide ? 960 : 480;
+  const pad = width < 380 ? 12 : width < 768 ? 20 : 28;
+  const max = wide || width >= 768 ? Math.min(width - pad * 2, wide ? 1040 : 880) : 480;
   const frame: ViewStyle = { width: "100%", maxWidth: scroll ? max : undefined, alignSelf: "center", padding: pad, gap: 16, paddingBottom: 48 };
   const headerStyle = scroll ? [s.header, { width: "100%" as const, maxWidth: max, alignSelf: "center" as const, paddingHorizontal: pad }] : s.header;
   return (

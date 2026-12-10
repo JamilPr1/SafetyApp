@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useRouter } from "expo-router";
 
@@ -6,7 +6,8 @@ import { ApiError } from "@/src/api";
 import { Role, useAuth } from "@/src/auth";
 import { useI18n } from "@/src/i18n";
 import { useTheme } from "@/src/theme";
-import { Btn, Field, Icon, IconName, Screen, T } from "@/src/ui";
+import { storage } from "@/src/utils/storage";
+import { Btn, Card, Field, Icon, IconName, Screen, T } from "@/src/ui";
 
 const ROLES: { role: Extract<Role, "parent" | "driver">; icon: IconName }[] = [
   { role: "parent", icon: "account-child" },
@@ -23,6 +24,10 @@ export default function Register() {
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [managed, setManaged] = useState(false);
+  useEffect(() => {
+    storage.getItem("managed_device", false).then((v) => setManaged(v === true));
+  }, []);
   const set = (k: keyof typeof form) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
 
   const submit = async () => {
@@ -42,6 +47,17 @@ export default function Register() {
       setBusy(false);
     }
   };
+
+  if (managed) {
+    return (
+      <Screen testID="register-screen" title={t("create_account")}>
+        <Card>
+          <T testID="register-managed-note">{t("managed_device_block")}</T>
+          <Btn testID="register-child-link" title={t("child_login_link")} onPress={() => router.replace("/child-login")} />
+        </Card>
+      </Screen>
+    );
+  }
 
   return (
     <Screen testID="register-screen" title={t("create_account")}>

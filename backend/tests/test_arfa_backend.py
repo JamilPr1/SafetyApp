@@ -31,6 +31,14 @@ def auth(token):
     return {"Authorization": f"Bearer {token}"}
 
 
+def pay_jazzcash(token, kind="seat"):
+    started = requests.post(f"{API}/billing/jazzcash", json={"kind": kind}, headers=auth(token), timeout=10)
+    assert started.status_code == 200, started.text
+    done = requests.post(f"{API}/billing/jazzcash/confirm", json={"code": started.json()["code"]}, headers=auth(token), timeout=10)
+    assert done.status_code == 200, done.text
+    return done
+
+
 # ------------- auth -------------
 class TestAuth:
     def test_register_requires_consent(self):
@@ -326,13 +334,6 @@ class TestGroupFlow:
         member = [m for m in r.json()["group"]["members"] if m["id"] == pilgrim_member["id"]][0]
         assert member["location"] is None
 
-        # Live pins for the month need the Rs 50 monitoring plan
-        r = requests.post(f"{API}/billing/subscribe", headers=auth(pilgrim_leader["token"]), timeout=10)
-        assert r.status_code == 200
-        assert r.json()["user"]["pro"] is True
-        r = requests.post(f"{API}/billing/subscribe", headers=auth(pilgrim_member["token"]), timeout=10)
-        assert r.status_code == 200
-
         # Enable sharing
         r = requests.put(f"{API}/me", json={"share_location": True}, headers=auth(pilgrim_member["token"]), timeout=10)
         assert r.status_code == 200
@@ -475,8 +476,7 @@ class TestFamilySeatsAndChat:
             assert child.status_code == 201, child.text
         blocked = requests.post(f"{API}/children", json={"name": "TEST_SeatExtra"}, headers=auth(token), timeout=10)
         assert blocked.status_code == 402, blocked.text
-        seat = requests.post(f"{API}/billing/seat", headers=auth(token), timeout=10)
-        assert seat.status_code == 200, seat.text
+        seat = pay_jazzcash(token)
         assert seat.json()["seats_allowed"] == 4
         extra = requests.post(f"{API}/children", json={"name": "TEST_SeatExtra"}, headers=auth(token), timeout=10)
         assert extra.status_code == 201, extra.text

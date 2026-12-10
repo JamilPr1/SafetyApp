@@ -49,6 +49,7 @@
       "expo-web-browser",
       "expo-status-bar",
       "@react-native-vector-icons/material-design-icons",
+      "./plugins/wallet-queries.js",
       "expo-notifications",
       [
         "expo-location",

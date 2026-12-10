@@ -76,12 +76,14 @@ function Nav() {
       <Stack.Protected guard={!user}>
         <Stack.Screen name="welcome" />
         <Stack.Screen name="login" />
+        <Stack.Screen name="child-login" />
         <Stack.Screen name="register" />
       </Stack.Protected>
       <Stack.Protected guard={!!user}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="profile" />
         <Stack.Screen name="children" />
+        <Stack.Screen name="family" />
         <Stack.Screen name="vans" />
         <Stack.Screen name="van/[id]" />
         <Stack.Screen name="services" />
@@ -97,6 +99,7 @@ export default function RootLayout() {
   const [loaded, error] = useFonts({
     PlusJakartaSans: require("../assets/fonts/PlusJakartaSans.ttf"),
     NotoNastaliqUrdu: require("../assets/fonts/NotoNastaliqUrdu.ttf"),
+    MaterialDesignIcons: require("@react-native-vector-icons/material-design-icons/fonts/MaterialDesignIcons.ttf"),
   });
   if (!loaded && !error) return null;
   return (

@@ -24,6 +24,8 @@ const ICONS: Record<string, IconName> = {
   tracking_stopped: "map-marker-off",
   school_arrived: "school",
   home_arrived: "home",
+  phone_closed: "cellphone-off",
+  member_joined: "account-plus",
 };
 const URGENT = ["sos", "lost", "checkin_missed"];
 

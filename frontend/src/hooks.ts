@@ -19,3 +19,7 @@ export function useVans(enabled = true) {
 export function useGroup(enabled = true) {
   return useQuery({ queryKey: ["group"], queryFn: () => apiCached<{ group: any | null }>("/group"), refetchInterval: 10000, enabled });
 }
+
+export function useFamily(enabled = true) {
+  return useQuery({ queryKey: ["family"], queryFn: () => apiCached<{ family: any | null }>("/family"), refetchInterval: 15000, enabled });
+}

@@ -39,7 +39,8 @@ DUMMY_HASH = password_hash.hash("not-a-real-password")
 oauth2 = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 router = APIRouter(prefix="/api")
 
-Role = Literal["parent", "driver", "pilgrim"]
+Role = Literal["parent", "driver", "pilgrim", "child"]
+MANAGED = "A family admin manages this phone. You cannot change these settings."
 
 ARFA_INDEXES: dict[str, list[IndexModel]] = {
     "users": [
@@ -52,6 +53,14 @@ ARFA_INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("id", ASCENDING)], name="id", unique=True),
         IndexModel([("parent_id", ASCENDING)], name="parent"),
         IndexModel([("van_id", ASCENDING)], name="van"),
+        IndexModel([("device_code", ASCENDING)], name="device_code", unique=True, sparse=True),
+        IndexModel([("device_user_id", ASCENDING)], name="device_user"),
+    ],
+    "families": [
+        IndexModel([("id", ASCENDING)], name="id", unique=True),
+        IndexModel([("owner_id", ASCENDING)], name="owner"),
+        IndexModel([("member_ids", ASCENDING)], name="members"),
+        IndexModel([("join_code", ASCENDING)], name="join_code", unique=True),
     ],
     "vans": [
         IndexModel([("id", ASCENDING)], name="id", unique=True),
@@ -79,6 +88,11 @@ ARFA_INDEXES: dict[str, list[IndexModel]] = {
     "messages": [
         IndexModel([("id", ASCENDING)], name="id", unique=True),
         IndexModel([("scope", ASCENDING), ("scope_id", ASCENDING), ("created_at", ASCENDING)], name="thread"),
+    ],
+    "payments": [
+        IndexModel([("id", ASCENDING)], name="id", unique=True),
+        IndexModel([("user_id", ASCENDING), ("status", ASCENDING)], name="user_status"),
+        IndexModel([("code", ASCENDING), ("status", ASCENDING)], name="code_status"),
     ],
 }
 
@@ -152,6 +166,10 @@ PRO_PRICE_PKR = 50
 PRO_DAYS = 30
 FREE_SEATS = 3
 SEAT_PRICE_PKR = 50
+BUSINESS_PHONE = re.sub(r"\D", "", os.environ.get("BUSINESS_PHONE", "03111512125")) or "03111512125"
+NOTIFY_CODE = os.environ.get("NOTIFY_CODE", "2125").strip()
+if not re.fullmatch(r"\d{4}", NOTIFY_CODE):
+    NOTIFY_CODE = "2125"
 
 
 def is_pro(u: dict) -> bool:
@@ -172,6 +190,7 @@ def pub(u: dict) -> dict:
         "emergency_contacts": u.get("emergency_contacts", []),
         "medical": u.get("medical", {"blood_type": "", "allergies": "", "conditions": ""}),
         "share_location": u.get("share_location", False),
+        "tracking_paused": bool(u.get("tracking_paused_at")),
         "checkin_interval_min": u.get("checkin_interval_min", 0),
         "last_checkin_at": u.get("last_checkin_at"),
         "pro": is_pro(u),
@@ -208,18 +227,26 @@ def need_role(user: dict, *roles: str):
         raise HTTPException(403, "Your account type cannot do this")
 
 
+def refuse_managed(user: dict):
+    if user.get("role") == "child":
+        raise HTTPException(403, MANAGED)
+
+
 @router.post("/auth/register", status_code=201)
 async def register(body: RegisterIn):
-    if body.role == "pilgrim":
+    if body.role not in ("parent", "driver"):
         raise HTTPException(422, "Choose Parent or Driver. Umrah is a service inside the app.")
     if not body.consent:
         raise HTTPException(422, "Consent is required to create an account")
     email = str(body.email).lower()
     if await db.users.find_one({"email": email}, {"_id": 1}):
         raise HTTPException(409, "Email already registered")
+    phone = normalize_phone(body.phone)
+    if phone and await db.children.find_one({"phone": phone}, {"_id": 1}):
+        raise HTTPException(403, "This phone is managed by a family admin and cannot be registered as its own account")
     user = {
         "id": new_id(), "email": email, "name": body.name.strip(), "role": body.role,
-        "phone": normalize_phone(body.phone), "password_hash": password_hash.hash(body.password),
+        "phone": phone, "password_hash": password_hash.hash(body.password),
         "emergency_contacts": [], "medical": Medical().model_dump(), "share_location": False,
         "checkin_interval_min": 0, "consent_at": now(), "created_at": now(),
     }
@@ -244,6 +271,31 @@ async def login(form: Annotated[OAuth2PasswordRequestForm, Depends()]):
     return {"access_token": make_token(user), "token_type": "bearer", "user": pub(user)}
 
 
+class ChildAuth(BaseModel):
+    code: str = Field(min_length=4, max_length=12)
+    password: str = Field(min_length=8, max_length=128)
+
+
+@router.post("/auth/child")
+async def child_login(body: ChildAuth):
+    """A child's phone signs in with the code and password a family admin set. It cannot change settings."""
+    code = body.code.strip().upper()
+    key = f"child:{code}"
+    att = await db.login_attempts.find_one({"email": key}, {"_id": 0})
+    if att and att.get("until") and att["until"] > now():
+        raise HTTPException(429, "Too many attempts. Try again in 15 minutes.")
+    child = await db.children.find_one({"device_code": code}, {"_id": 0})
+    user = await db.users.find_one({"id": child.get("device_user_id")}, {"_id": 0}) if child and child.get("device_user_id") else None
+    ok = bool(user) and password_hash.verify(body.password, user["password_hash"] if user else DUMMY_HASH)
+    if not ok:
+        count = (att or {}).get("count", 0) + 1
+        upd = {"count": 0, "until": now() + timedelta(minutes=15)} if count >= 5 else {"count": count, "until": None}
+        await db.login_attempts.update_one({"email": key}, {"$set": upd}, upsert=True)
+        raise HTTPException(401, "Incorrect code or password")
+    await db.login_attempts.update_one({"email": key}, {"$set": {"count": 0, "until": None}}, upsert=True)
+    return {"access_token": make_token(user), "token_type": "bearer", "user": pub(user)}
+
+
 @router.get("/auth/me")
 async def me(user: User):
     return pub(user)
@@ -257,7 +309,9 @@ async def seat_snapshot(owner_id: str) -> tuple[int, int]:
     viewers: set[str] = set()
     async for van in db.vans.find({"owner_id": owner_id}, {"_id": 0, "viewer_ids": 1}):
         viewers.update(van.get("viewer_ids") or [])
-    return kids + len(viewers), allowed
+    fam = await db.families.find_one({"owner_id": owner_id}, {"_id": 0, "member_ids": 1})
+    adults = {m for m in (fam or {}).get("member_ids", []) if m and m != owner_id}
+    return kids + len(viewers | adults), allowed
 
 
 async def ensure_seat(owner_id: str) -> None:
@@ -274,39 +328,88 @@ async def billing(user: User):
         "seats_used": used, "seats_free": FREE_SEATS, "seats_allowed": allowed,
         "extra_seats": int(user.get("extra_seats") or 0), "seat_price_pkr": SEAT_PRICE_PKR,
         "covers": ["van", "umrah", "hajj"],
-        "whatsapp": bool(os.environ.get("WHATSAPP_TOKEN") and os.environ.get("WHATSAPP_PHONE_ID")),
+        "whatsapp": True,
+        "sms": True,
         "push": True,
+        "notify_code": NOTIFY_CODE,
+        "pending_payment": await pending_payment(user["id"]),
     }
 
 
-@router.post("/billing/subscribe")
-async def subscribe(user: User):
-    """One month of full monitoring. Store receipt checks can call this after Play / App Store billing."""
+def extend_pro(user: dict) -> datetime:
     start = user.get("pro_until")
     if isinstance(start, str):
         start = datetime.fromisoformat(start)
     if start is not None and start.tzinfo is None:
         start = start.replace(tzinfo=timezone.utc)
     base = start if start and start > now() else now()
-    until = base + timedelta(days=PRO_DAYS)
-    await db.users.update_one({"id": user["id"]}, {"$set": {"pro_until": until}})
-    user["pro_until"] = until
-    return {"price_pkr": PRO_PRICE_PKR, "days": PRO_DAYS, "user": pub(user)}
+    return base + timedelta(days=PRO_DAYS)
 
 
-@router.post("/billing/seat")
-async def buy_seat(user: User):
-    """One extra family member. The same Rs 50 monitoring month covers the van and Hajj / Umrah."""
+async def pending_payment(user_id: str) -> dict | None:
+    row = await db.payments.find_one({"user_id": user_id, "status": "pending"}, {"_id": 0, "code": 1, "kind": 1, "amount": 1})
+    return row
+
+
+class PayIn(BaseModel):
+    kind: Literal["seat"]
+
+
+class PayConfirm(BaseModel):
+    code: str = Field(min_length=4, max_length=4)
+
+
+def new_pay_code() -> str:
+    for _ in range(12):
+        code = f"{secrets.randbelow(9000) + 1000}"
+        if code != NOTIFY_CODE:
+            return code
+    return f"{secrets.randbelow(9000) + 1000}"
+
+
+@router.post("/billing/jazzcash")
+async def start_jazzcash(body: PayIn, user: User):
+    """Start a JazzCash transfer for one extra family member. The number is returned only for this payment."""
+    refuse_managed(user)
     need_role(user, "parent")
-    extra = int(user.get("extra_seats") or 0) + 1
-    await db.users.update_one({"id": user["id"]}, {"$set": {"extra_seats": extra}})
-    user["extra_seats"] = extra
+    amount = SEAT_PRICE_PKR
+    code = new_pay_code()
+    while await db.payments.find_one({"code": code, "status": "pending"}, {"_id": 1}):
+        code = new_pay_code()
+    await db.payments.update_many({"user_id": user["id"], "status": "pending"}, {"$set": {"status": "replaced"}})
+    await db.payments.insert_one({
+        "id": new_id(), "user_id": user["id"], "kind": body.kind, "amount": amount, "code": code,
+        "number": BUSINESS_PHONE, "status": "pending", "created_at": now(),
+    })
+    return {"number": BUSINESS_PHONE, "code": code, "amount": amount, "kind": body.kind, "notify_code": NOTIFY_CODE}
+
+
+@router.post("/billing/jazzcash/confirm")
+async def confirm_jazzcash(body: PayConfirm, user: User):
+    """The payer enters the 4-digit code from the JazzCash note. That code was shown only for this payment."""
+    refuse_managed(user)
+    code = body.code.strip()
+    row = await db.payments.find_one({"user_id": user["id"], "code": code, "status": "pending"}, {"_id": 0})
+    if not row:
+        raise HTTPException(404, "No JazzCash payment is waiting for that code")
+    if row["kind"] == "plan":
+        until = extend_pro(user)
+        await db.users.update_one({"id": user["id"]}, {"$set": {"pro_until": until}})
+        user["pro_until"] = until
+    else:
+        need_role(user, "parent")
+        extra = int(user.get("extra_seats") or 0) + 1
+        await db.users.update_one({"id": user["id"]}, {"$set": {"extra_seats": extra}})
+        user["extra_seats"] = extra
+    await db.payments.update_one({"id": row["id"]}, {"$set": {"status": "paid", "paid_at": now()}})
+    fresh = await db.users.find_one({"id": user["id"]}, {"_id": 0})
     used, allowed = await seat_snapshot(user["id"])
-    return {"seat_price_pkr": SEAT_PRICE_PKR, "seats_used": used, "seats_allowed": allowed, "user": pub(user)}
+    return {"user": pub(fresh), "seats_used": used, "seats_allowed": allowed, "amount": row["amount"]}
 
 
 @router.put("/me")
 async def update_me(body: ProfileIn, user: User):
+    refuse_managed(user)
     upd: dict = {}
     if body.name is not None:
         upd["name"] = body.name.strip()
@@ -336,8 +439,13 @@ async def update_me(body: ProfileIn, user: User):
 
 @router.delete("/me")
 async def delete_me(user: User):
+    refuse_managed(user)
     uid = user["id"]
     owned = [v["id"] async for v in db.vans.find({"owner_id": uid}, {"_id": 0, "id": 1})]
+    for child in await db.children.find({"parent_id": uid}, {"_id": 0, "device_user_id": 1}).to_list(100):
+        if child.get("device_user_id"):
+            await db.push_tokens.delete_many({"user_id": child["device_user_id"]})
+            await db.users.delete_one({"id": child["device_user_id"]})
     await db.children.delete_many({"parent_id": uid})
     await db.vans.delete_many({"owner_id": uid})
     if owned:
@@ -346,6 +454,8 @@ async def delete_me(user: User):
     await db.vans.update_many({"viewer_ids": uid}, {"$pull": {"viewer_ids": uid}})
     await db.groups.delete_many({"leader_id": uid})
     await db.groups.update_many({"member_ids": uid}, {"$pull": {"member_ids": uid}})
+    await db.families.delete_many({"owner_id": uid})
+    await db.families.update_many({"member_ids": uid}, {"$pull": {"member_ids": uid, "admin_ids": uid}})
     await db.alerts.delete_many({"actor_id": uid})
     await db.alerts.update_many({"recipient_ids": uid}, {"$pull": {"recipient_ids": uid}})
     await db.files.update_many({"owner_id": uid}, {"$set": {"deleted": True}, "$unset": {"data": ""}})
@@ -409,6 +519,8 @@ PUSH_TEXT = {
     "schedule_start": ("Start the school run", "{van}: you agreed to {hours}. Start the trip when you pick up the child."),
     "schedule_accepted": ("Driver accepted", "{name} accepted the school-run hours for {van}."),
     "tracking_stopped": ("Driver closed the app", "{van} stopped sharing. This alert has the last location."),
+    "phone_closed": ("Phone closed", "{name} closed the app. This alert has the last location."),
+    "member_joined": ("Family member joined", "{name} joined your family. Make them an admin if they should change settings."),
     "school_arrived": ("Van reached school", "{van} arrived at school. Sharing for this run is off."),
     "home_arrived": ("Van reached home", "{van} arrived home. Sharing for this run is off."),
     "checkin_ok": ("I'm OK", "{name} checked in: I'm OK."),
@@ -432,41 +544,73 @@ async def emit(kind: str, actor_id: str, recipients: set, params: dict, loc: dic
                                      "action_url": "/alerts"}, idempotency_key=alert["id"])
         except Exception as exc:  # noqa: BLE001
             logger.warning("Push failed (non-blocking): %s", exc)
-        if kind in {"sos", "lost", "trip_started", "child_boarded", "child_dropped", "schedule_proposed", "schedule_start", "tracking_stopped", "school_arrived", "home_arrived"}:
+        if kind in {"sos", "lost", "trip_started", "child_boarded", "child_dropped", "schedule_proposed", "schedule_start", "tracking_stopped", "school_arrived", "home_arrived", "phone_closed", "member_joined"}:
             try:
-                await notify_whatsapp(others, f"{title}. {msg.format(**filled)}")
+                await notify_channels(others, f"{title}. {msg.format(**filled)}")
             except Exception as exc:  # noqa: BLE001
-                logger.warning("WhatsApp failed (non-blocking): %s", exc)
+                logger.warning("WhatsApp or SMS failed (non-blocking): %s", exc)
     return alert
 
 
-async def notify_whatsapp(user_ids: list[str], text: str, extra_phones: list[str] | None = None) -> None:
-    """Meta WhatsApp Cloud API. No-op until WHATSAPP_TOKEN and WHATSAPP_PHONE_ID are set."""
-    token = os.environ.get("WHATSAPP_TOKEN", "").strip()
-    phone_id = os.environ.get("WHATSAPP_PHONE_ID", "").strip()
-    if not token or not phone_id or (not user_ids and not extra_phones):
-        return
-    rows = await db.users.find({"id": {"$in": user_ids}}, {"_id": 0, "phone": 1}).to_list(100) if user_ids else []
+def signed_notice(text: str) -> str:
+    """Messages are signed with the 4-digit id. The business mobile number is never included."""
+    body = f"Arfa {NOTIFY_CODE}: {text}"
+    for secret in {BUSINESS_PHONE, BUSINESS_PHONE.lstrip("0"), f"92{BUSINESS_PHONE.lstrip('0')}"}:
+        if secret:
+            body = body.replace(secret, NOTIFY_CODE)
+    return body[:1000]
+
+
+def collect_phones(rows: list[dict], extra_phones: list[str] | None) -> list[str]:
     phones = []
     for row in rows:
         digits = re.sub(r"\D", "", row.get("phone") or "")
-        if len(digits) >= 10:
+        if len(digits) >= 10 and digits not in phones:
             phones.append(digits)
     for raw in extra_phones or []:
         digits = re.sub(r"\D", "", raw or "")
         if len(digits) >= 10 and digits not in phones:
             phones.append(digits)
+    return phones
+
+
+async def notify_channels(user_ids: list[str], text: str, extra_phones: list[str] | None = None) -> None:
+    """Send WhatsApp and SMS signed with the 4-digit id. SMS asks the gateway to show that id, not a mobile number."""
+    if not user_ids and not extra_phones:
+        return
+    rows = await db.users.find({"id": {"$in": user_ids}}, {"_id": 0, "phone": 1}).to_list(100) if user_ids else []
+    phones = collect_phones(rows, extra_phones)
     if not phones:
         return
+    body = signed_notice(text)
+    token = os.environ.get("WHATSAPP_TOKEN", "").strip()
+    phone_id = os.environ.get("WHATSAPP_PHONE_ID", "").strip()
+    sms_url = os.environ.get("SMS_API_URL", "").strip()
+    sms_token = os.environ.get("SMS_API_TOKEN", "").strip()
     async with httpx.AsyncClient(timeout=10.0) as client:
         for to in phones:
-            resp = await client.post(
-                f"https://graph.facebook.com/v21.0/{phone_id}/messages",
-                headers={"Authorization": f"Bearer {token}"},
-                json={"messaging_product": "whatsapp", "to": to, "type": "text", "text": {"body": text[:1000]}},
-            )
-            if resp.status_code >= 400:
-                logger.warning("WhatsApp not delivered (%s)", resp.status_code)
+            if token and phone_id:
+                resp = await client.post(
+                    f"https://graph.facebook.com/v21.0/{phone_id}/messages",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json={"messaging_product": "whatsapp", "to": to, "type": "text", "text": {"body": body}},
+                )
+                if resp.status_code >= 400:
+                    logger.warning("WhatsApp not delivered (%s)", resp.status_code)
+            if sms_url and sms_token:
+                resp = await client.post(
+                    sms_url,
+                    headers={"Authorization": f"Bearer {sms_token}"},
+                    json={"from": NOTIFY_CODE, "sender": NOTIFY_CODE, "to": to, "text": body},
+                )
+                if resp.status_code >= 400:
+                    logger.warning("SMS not delivered (%s)", resp.status_code)
+            if not ((token and phone_id) or (sms_url and sms_token)):
+                logger.info("Notice ready for %s as %s", to[-4:], NOTIFY_CODE)
+
+
+async def notify_whatsapp(user_ids: list[str], text: str, extra_phones: list[str] | None = None) -> None:
+    await notify_channels(user_ids, text, extra_phones)
 
 
 async def audience(user: dict) -> set:
@@ -477,6 +621,13 @@ async def audience(user: dict) -> set:
         ids |= van_audience(v)
     async for g in db.groups.find({"member_ids": uid}, {"_id": 0, "member_ids": 1}):
         ids |= set(g["member_ids"])
+    owner = user.get("managed_by") or uid
+    async for fam in db.families.find({"$or": [{"member_ids": uid}, {"owner_id": owner}]}, {"_id": 0, "member_ids": 1, "owner_id": 1}):
+        ids |= set(fam.get("member_ids") or [])
+        if fam.get("owner_id"):
+            ids.add(fam["owner_id"])
+    if user.get("managed_by"):
+        ids.add(user["managed_by"])
     return ids
 
 
@@ -516,18 +667,60 @@ class ChildIn(BaseModel):
     age: Optional[int] = Field(None, ge=0, le=25)
     medical_notes: str = Field("", max_length=500)
     van_id: Optional[str] = None
+    phone: str = Field("", max_length=20)
 
 
-def child_view(c: dict) -> dict:
-    return {"id": c["id"], "name": c["name"], "age": c.get("age"), "medical_notes": c.get("medical_notes", ""),
-            "van_id": c.get("van_id"), "status": c.get("status", "waiting"), "photo_url": file_url(c.get("photo_file_id"))}
+class DeviceIn(BaseModel):
+    enabled: bool
+    password: str = Field("", max_length=128)
+    consent: bool = False
 
 
-async def own_child(child_id: str, user: dict) -> dict:
-    c = await db.children.find_one({"id": child_id, "parent_id": user["id"]}, {"_id": 0})
+def child_fields(body: ChildIn) -> dict:
+    data = body.model_dump()
+    data["phone"] = normalize_phone(data.get("phone") or "")
+    data["name"] = data["name"].strip()
+    return data
+
+
+async def household(user: dict) -> tuple[str, dict | None, bool]:
+    """Whose children this account sees, the family if any, and whether they may change them."""
+    if user.get("role") == "child":
+        raise HTTPException(403, MANAGED)
+    fam = await db.families.find_one({"member_ids": user["id"]}, {"_id": 0})
+    if fam:
+        return fam["owner_id"], fam, user["id"] in fam.get("admin_ids", [])
+    if user.get("role") == "parent":
+        return user["id"], None, True
+    return user["id"], None, False
+
+
+async def enrich_child(c: dict, reveal_code: bool) -> dict:
+    out = {
+        "id": c["id"], "name": c["name"], "age": c.get("age"), "medical_notes": c.get("medical_notes", ""),
+        "van_id": c.get("van_id"), "status": c.get("status", "waiting"), "photo_url": file_url(c.get("photo_file_id")),
+        "phone": c.get("phone") or "", "track_device": bool(c.get("track_device")), "linked": bool(c.get("device_user_id")),
+        "device_code": c.get("device_code") if reveal_code else None, "tracking_paused": False, "last_location": None,
+    }
+    if c.get("device_user_id"):
+        u = await db.users.find_one({"id": c["device_user_id"]}, {"_id": 0, "last_location": 1, "tracking_paused_at": 1})
+        if u:
+            out["tracking_paused"] = bool(u.get("tracking_paused_at"))
+            loc = u.get("last_location") or {}
+            if loc.get("lat") is not None:
+                ts = loc.get("ts")
+                out["last_location"] = {"lat": loc.get("lat"), "lng": loc.get("lng"), "ts": ts.isoformat() if hasattr(ts, "isoformat") else ts}
+    return out
+
+
+async def managed_child(child_id: str, user: dict) -> tuple[dict, str]:
+    owner, _fam, admin = await household(user)
+    if not admin:
+        raise HTTPException(403, "Only a family admin can change this")
+    c = await db.children.find_one({"id": child_id, "parent_id": owner}, {"_id": 0})
     if not c:
         raise HTTPException(404, "Child not found")
-    return c
+    return c, owner
 
 
 async def check_own_van(van_id: str | None, user: dict):
@@ -537,56 +730,107 @@ async def check_own_van(van_id: str | None, user: dict):
 
 @router.get("/children")
 async def list_children(user: User):
-    rows = await db.children.find({"parent_id": user["id"]}, {"_id": 0}).sort("name", 1).to_list(100)
-    used, allowed = await seat_snapshot(user["id"])
-    return {"children": [child_view(c) for c in rows], "seats_used": used, "seats_free": FREE_SEATS,
-            "seats_allowed": allowed, "seat_price_pkr": SEAT_PRICE_PKR}
+    owner, fam, admin = await household(user)
+    rows = await db.children.find({"parent_id": owner}, {"_id": 0}).sort("name", 1).to_list(100) if admin or fam or user.get("role") == "parent" else []
+    if user.get("role") != "parent" and not fam:
+        rows = []
+    used, allowed = await seat_snapshot(owner if fam or user.get("role") == "parent" else user["id"])
+    return {"children": [await enrich_child(c, admin) for c in rows], "can_edit": admin,
+            "is_owner": (fam["owner_id"] == user["id"]) if fam else user.get("role") == "parent",
+            "seats_used": used, "seats_free": FREE_SEATS, "seats_allowed": allowed, "seat_price_pkr": SEAT_PRICE_PKR}
 
 
 @router.post("/children", status_code=201)
 async def add_child(body: ChildIn, user: User):
-    need_role(user, "parent")
-    await ensure_seat(user["id"])
-    await check_own_van(body.van_id, user)
-    c = {"id": new_id(), "parent_id": user["id"], **body.model_dump(), "status": "waiting", "created_at": now()}
+    owner, _fam, admin = await household(user)
+    if not admin:
+        raise HTTPException(403, "Only a family admin can add a child")
+    await ensure_seat(owner)
+    await check_own_van(body.van_id, {"id": owner})
+    c = {"id": new_id(), "parent_id": owner, **child_fields(body), "status": "waiting", "created_at": now()}
     await db.children.insert_one(dict(c))
-    return child_view(c)
+    return await enrich_child(c, True)
 
 
 @router.put("/children/{child_id}")
 async def update_child(child_id: str, body: ChildIn, user: User):
-    await own_child(child_id, user)
-    await check_own_van(body.van_id, user)
-    await db.children.update_one({"id": child_id}, {"$set": body.model_dump()})
-    return child_view(await own_child(child_id, user))
+    await managed_child(child_id, user)
+    fields = child_fields(body)
+    await check_own_van(fields["van_id"], {"id": (await household(user))[0]})
+    await db.children.update_one({"id": child_id}, {"$set": fields})
+    c = await db.children.find_one({"id": child_id}, {"_id": 0})
+    if c.get("device_user_id"):
+        await db.users.update_one({"id": c["device_user_id"]}, {"$set": {"name": c["name"], "phone": c.get("phone") or ""}})
+    return await enrich_child(c, True)
 
 
 @router.delete("/children/{child_id}")
 async def delete_child(child_id: str, user: User):
-    c = await own_child(child_id, user)
+    c, _owner = await managed_child(child_id, user)
     if c.get("photo_file_id"):
         await db.files.update_one({"id": c["photo_file_id"]}, {"$set": {"deleted": True}, "$unset": {"data": ""}})
+    if c.get("device_user_id"):
+        await db.push_tokens.delete_many({"user_id": c["device_user_id"]})
+        await db.users.delete_one({"id": c["device_user_id"]})
     await db.children.delete_one({"id": child_id})
     return {"deleted": True}
 
 
+@router.post("/children/{child_id}/device")
+async def set_child_device(child_id: str, body: DeviceIn, user: User):
+    """Turn a child's own phone into a tracked device. The child cannot switch it off."""
+    c, owner = await managed_child(child_id, user)
+    if body.enabled and not c.get("tracking_consent_at") and not body.consent:
+        raise HTTPException(422, "A family admin must agree before this phone is tracked")
+    if body.enabled:
+        agreed = {"tracking_consent_at": now()} if body.consent or not c.get("tracking_consent_at") else {}
+        if c.get("device_user_id"):
+            upd: dict = {"share_location": True, "name": c["name"], "phone": c.get("phone") or ""}
+            if body.password:
+                if len(body.password) < 8:
+                    raise HTTPException(422, "Password must be at least 8 characters")
+                upd["password_hash"] = password_hash.hash(body.password)
+            await db.users.update_one({"id": c["device_user_id"]}, {"$set": upd, "$unset": {"tracking_paused_at": ""}})
+            await db.children.update_one({"id": child_id}, {"$set": {"track_device": True, **agreed}})
+        else:
+            if len(body.password) < 8:
+                raise HTTPException(422, "Set a password of at least 8 characters for this phone")
+            code = new_code()
+            uid = new_id()
+            device = {
+                "id": uid, "email": f"device.{c['id']}@phone.arfasafety.invalid", "name": c["name"], "role": "child",
+                "phone": c.get("phone") or "", "password_hash": password_hash.hash(body.password),
+                "managed_by": owner, "child_id": c["id"], "share_location": True,
+                "emergency_contacts": [], "medical": Medical().model_dump(), "checkin_interval_min": 0,
+                "consent_at": now(), "created_at": now(),
+            }
+            await db.users.insert_one(dict(device))
+            await db.children.update_one({"id": child_id}, {"$set": {"track_device": True, "device_code": code, "device_user_id": uid, **agreed}})
+    else:
+        await db.children.update_one({"id": child_id}, {"$set": {"track_device": False}})
+        if c.get("device_user_id"):
+            await db.users.update_one({"id": c["device_user_id"]}, {"$set": {"share_location": False}})
+    return await enrich_child(await db.children.find_one({"id": child_id}, {"_id": 0}), True)
+
+
 @router.post("/children/{child_id}/photo")
 async def upload_child_photo(child_id: str, user: User, file: UploadFile = File(...)):
-    await own_child(child_id, user)
+    await managed_child(child_id, user)
     ctype = file.content_type or ""
     if not ctype.startswith("image/"):
         raise HTTPException(415, "Please choose an image")
     data = await file.read()
     if len(data) > 4 * 1024 * 1024:
         raise HTTPException(413, "Photo must be smaller than 4 MB")
-    previous = (await own_child(child_id, user)).get("photo_file_id")
+    current = await db.children.find_one({"id": child_id}, {"_id": 0, "photo_file_id": 1})
+    previous = (current or {}).get("photo_file_id")
     if previous:
         await db.files.update_one({"id": previous}, {"$set": {"deleted": True}, "$unset": {"data": ""}})
     fid = new_id()
     await db.files.insert_one({"id": fid, "owner_id": user["id"], "content_type": ctype,
                                "data": Binary(data), "created_at": now()})
     await db.children.update_one({"id": child_id}, {"$set": {"photo_file_id": fid}})
-    return child_view(await own_child(child_id, user))
+    return await enrich_child(await db.children.find_one({"id": child_id}, {"_id": 0}), True)
 
 
 # ----------------------------------------------------------------------------- vans
@@ -764,6 +1008,7 @@ async def set_stops(van_id: str, body: StopsIn, user: User):
 
 @router.post("/vans/join")
 async def join_van(body: CodeIn, user: User):
+    refuse_managed(user)
     code = body.code.strip().upper()
     uid = user["id"]
     v = await db.vans.find_one({"van_code": code}, {"_id": 0})
@@ -963,6 +1208,114 @@ async def set_child_status(van_id: str, child_id: str, body: StatusIn, user: Use
     return {"ok": True}
 
 
+# ----------------------------------------------------------------------------- family (household admins)
+class FamilyIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class AdminIn(BaseModel):
+    admin: bool
+
+
+async def family_view(fam: dict, user: dict) -> dict:
+    members = await db.users.find({"id": {"$in": fam["member_ids"]}}, {"_id": 0, "id": 1, "name": 1, "phone": 1, "role": 1}).to_list(50)
+    admin = user["id"] in fam.get("admin_ids", [])
+    out = []
+    for m in members:
+        if m.get("role") == "child":
+            continue
+        item = {"id": m["id"], "name": m["name"], "is_owner": m["id"] == fam["owner_id"], "is_admin": m["id"] in fam.get("admin_ids", [])}
+        if admin:
+            item["phone"] = m.get("phone") or ""
+        out.append(item)
+    out.sort(key=lambda x: (not x["is_owner"], not x["is_admin"], x["name"].lower()))
+    return {"id": fam["id"], "name": fam["name"], "join_code": fam["join_code"] if admin else None,
+            "is_owner": user["id"] == fam["owner_id"], "is_admin": admin, "members": out}
+
+
+async def require_family(user: dict, owner_only: bool = False, admin: bool = False) -> dict:
+    refuse_managed(user)
+    fam = await db.families.find_one({"member_ids": user["id"]}, {"_id": 0})
+    if not fam:
+        raise HTTPException(404, "You are not in a family")
+    if owner_only and fam["owner_id"] != user["id"]:
+        raise HTTPException(403, "Only the main admin can do this")
+    if admin and user["id"] not in fam.get("admin_ids", []):
+        raise HTTPException(403, "Only a family admin can do this")
+    return fam
+
+
+@router.get("/family")
+async def get_family(user: User):
+    if user.get("role") == "child":
+        return {"family": None}
+    fam = await db.families.find_one({"member_ids": user["id"]}, {"_id": 0})
+    return {"family": await family_view(fam, user) if fam else None}
+
+
+@router.post("/family", status_code=201)
+async def create_family(body: FamilyIn, user: User):
+    refuse_managed(user)
+    if user.get("role") not in ("parent", "driver"):
+        raise HTTPException(403, "Your account type cannot do this")
+    if await db.families.find_one({"member_ids": user["id"]}, {"_id": 1}):
+        raise HTTPException(409, "Leave your current family first")
+    fam = {"id": new_id(), "name": body.name.strip(), "owner_id": user["id"], "admin_ids": [user["id"]],
+           "member_ids": [user["id"]], "join_code": new_code(), "created_at": now()}
+    await db.families.insert_one(dict(fam))
+    return {"family": await family_view(fam, user)}
+
+
+@router.post("/family/join")
+async def join_family(body: CodeIn, user: User):
+    refuse_managed(user)
+    if await db.families.find_one({"member_ids": user["id"]}, {"_id": 1}):
+        raise HTTPException(409, "Leave your current family first")
+    if await db.children.count_documents({"parent_id": user["id"]}):
+        raise HTTPException(422, "This account already has children. Create your own family instead of joining one.")
+    fam = await db.families.find_one({"join_code": body.code.strip().upper()}, {"_id": 0})
+    if not fam:
+        raise HTTPException(404, "No family found for this code")
+    await ensure_seat(fam["owner_id"])
+    await db.families.update_one({"id": fam["id"]}, {"$addToSet": {"member_ids": user["id"]}})
+    fam = await db.families.find_one({"id": fam["id"]}, {"_id": 0})
+    await emit("member_joined", user["id"], {fam["owner_id"]}, {"name": user["name"]})
+    return {"family": await family_view(fam, user)}
+
+
+@router.post("/family/leave")
+async def leave_family(user: User):
+    fam = await require_family(user)
+    if fam["owner_id"] == user["id"]:
+        await db.families.delete_one({"id": fam["id"]})
+    else:
+        await db.families.update_one({"id": fam["id"]}, {"$pull": {"member_ids": user["id"], "admin_ids": user["id"]}})
+    return {"family": None}
+
+
+@router.post("/family/members/{member_id}/admin")
+async def set_family_admin(member_id: str, body: AdminIn, user: User):
+    fam = await require_family(user, owner_only=True)
+    if member_id == fam["owner_id"]:
+        raise HTTPException(400, "The main admin stays an admin")
+    if member_id not in fam["member_ids"]:
+        raise HTTPException(404, "Member not found")
+    op = "$addToSet" if body.admin else "$pull"
+    await db.families.update_one({"id": fam["id"]}, {op: {"admin_ids": member_id}})
+    return {"family": await family_view(await db.families.find_one({"id": fam["id"]}, {"_id": 0}), user)}
+
+
+@router.delete("/family/members/{member_id}")
+async def remove_family_member(member_id: str, user: User):
+    fam = await require_family(user, admin=True)
+    if member_id == fam["owner_id"]:
+        raise HTTPException(400, "The main admin cannot be removed")
+    if member_id in fam.get("admin_ids", []) and user["id"] != fam["owner_id"]:
+        raise HTTPException(403, "Only the main admin can remove another admin")
+    await db.families.update_one({"id": fam["id"]}, {"$pull": {"member_ids": member_id, "admin_ids": member_id}})
+    return {"family": await family_view(await db.families.find_one({"id": fam["id"]}, {"_id": 0}), user)}
+
+
 # ----------------------------------------------------------------------------- pilgrim groups
 class GroupIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
@@ -992,13 +1345,11 @@ async def my_group(user: dict, leader: bool = False) -> dict:
 
 async def group_view(g: dict, user: dict) -> dict:
     uid = user["id"]
-    viewer_pro = is_pro(user)
     members = await db.users.find({"id": {"$in": g["member_ids"]}}, {"_id": 0, "password_hash": 0}).to_list(500)
     out = []
     for m in members:
         visible = m.get("share_location") or m.get("lost_at")
-        # Free accounts see that someone is sharing. Live pins for a full month need Pro, except an SOS / lost alert.
-        show_live = visible and (viewer_pro or m.get("lost_at"))
+        show_live = bool(visible)
         out.append({"id": m["id"], "name": m["name"], "phone": m.get("phone", ""),
                     "is_leader": m["id"] == g["leader_id"], "sharing": bool(m.get("share_location")),
                     "location": m.get("last_location") if show_live else None, "lost_at": m.get("lost_at")})
@@ -1016,6 +1367,7 @@ async def get_group(user: User):
 
 @router.post("/groups", status_code=201)
 async def create_group(body: GroupIn, user: User):
+    refuse_managed(user)
     if await db.groups.find_one({"member_ids": user["id"]}, {"_id": 1}):
         raise HTTPException(409, "Leave your current group first")
     g = {"id": new_id(), "name": body.name.strip(), "leader_id": user["id"], "join_code": new_code(),
@@ -1026,6 +1378,7 @@ async def create_group(body: GroupIn, user: User):
 
 @router.post("/groups/join")
 async def join_group(body: CodeIn, user: User):
+    refuse_managed(user)
     if await db.groups.find_one({"member_ids": user["id"]}, {"_id": 1}):
         raise HTTPException(409, "Leave your current group first")
     g = await db.groups.find_one({"join_code": body.code.strip().upper()}, {"_id": 0})
@@ -1037,6 +1390,7 @@ async def join_group(body: CodeIn, user: User):
 
 @router.post("/groups/leave")
 async def leave_group(user: User):
+    refuse_managed(user)
     g = await my_group(user)
     if g["leader_id"] == user["id"]:
         await db.groups.delete_one({"id": g["id"]})
@@ -1105,7 +1459,31 @@ async def my_location(body: PointsIn, user: User):
     if not user.get("share_location"):
         raise HTTPException(409, "Location sharing is turned off")
     p = max(body.points, key=lambda x: x.ts or now())
-    await db.users.update_one({"id": user["id"]}, {"$set": {"last_location": {"lat": p.lat, "lng": p.lng, "ts": p.ts or now()}}})
+    await db.users.update_one({"id": user["id"]}, {"$set": {"last_location": {"lat": p.lat, "lng": p.lng, "ts": p.ts or now()}},
+                                                   "$unset": {"tracking_paused_at": ""}})
+    return {"ok": True}
+
+
+class AwayIn(BaseModel):
+    lat: Optional[float] = Field(None, ge=-90, le=90)
+    lng: Optional[float] = Field(None, ge=-180, le=180)
+
+
+@router.post("/device/away")
+async def device_away(body: AwayIn, user: User):
+    """The child's phone left the foreground. Tell the family the last place, then stop collecting."""
+    if user.get("role") != "child" or not user.get("share_location"):
+        return {"ok": True}
+    paused = user.get("tracking_paused_at")
+    if paused and paused > now() - timedelta(minutes=2):
+        return {"ok": True}
+    loc = {"lat": body.lat, "lng": body.lng, "ts": now()} if body.lat is not None and body.lng is not None else user.get("last_location")
+    upd: dict = {"tracking_paused_at": now()}
+    if loc:
+        upd["last_location"] = loc
+    await db.users.update_one({"id": user["id"]}, {"$set": upd})
+    child = await db.children.find_one({"device_user_id": user["id"]}, {"_id": 0, "name": 1})
+    await emit("phone_closed", user["id"], await audience(user), {"name": (child or user)["name"]}, loc if isinstance(loc, dict) else None)
     return {"ok": True}
 
 
