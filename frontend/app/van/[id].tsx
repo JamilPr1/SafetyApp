@@ -102,9 +102,10 @@ export default function VanDetail() {
 
   return (
     <Screen testID="van-detail-screen" title={van.vehicle_id} back>
-      <CodeCard title={t("van_code")} hint={t("van_code_hint")} code={van.van_code} testID="van-code-text" />
-      <CodeCard title={t("invite_code")} hint={t("invite_code_hint")} code={van.invite_code} testID="invite-code-text" />
-      <Card>
+      <Btn testID="van-messages-button" icon="message-text" title={t("messages")} onPress={() => router.push({ pathname: "/chat", params: { scope: "van", id: van.id, title: van.vehicle_id } })} />
+      {van.role === "owner" && van.van_code ? <CodeCard title={t("van_code")} hint={t("van_code_hint")} code={van.van_code} testID="van-code-text" /> : null}
+      {van.role === "owner" && van.invite_code ? <CodeCard title={t("invite_code")} hint={t("invite_code_hint")} code={van.invite_code} testID="invite-code-text" /> : null}
+      {van.role === "owner" ? <Card>
         <T v="sub">{t("route_stops")}</T>
         <T v="small" color={colors.muted}>
           {t("route_hint")}
@@ -128,8 +129,8 @@ export default function VanDetail() {
         <Btn testID="stop-use-location-button" kind="secondary" icon="crosshairs-gps" title={t("use_my_location")} onPress={useMine} />
         <Btn testID="stop-add-button" kind="secondary" icon="plus" title={t("add_stop")} disabled={!pin || !draft.name.trim()} onPress={addStop} />
         <Btn testID="stops-save-button" title={t("save_route")} loading={busy} onPress={saveStops} />
-      </Card>
-      <Btn testID="van-delete-button" kind="ghost" icon="delete-outline" title={t("delete_van_title")} onPress={remove} />
+      </Card> : null}
+      {van.role === "owner" ? <Btn testID="van-delete-button" kind="ghost" icon="delete-outline" title={t("delete_van_title")} onPress={remove} /> : null}
     </Screen>
   );
 }

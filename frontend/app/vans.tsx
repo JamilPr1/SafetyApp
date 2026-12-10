@@ -37,7 +37,7 @@ export default function Vans() {
     <Screen testID="vans-screen" title={t("vans_trips")} back>
       {(data?.vans ?? []).map((v) => (
         <Card key={v.id} testID={`van-card-${v.id}`}>
-          <Row icon="van-passenger" title={`${v.vehicle_id}${v.plate ? ` · ${v.plate}` : ""}`} subtitle={`${t(`vanrole_${v.role}`)} · ${t(v.trip_active ? "trip_active" : "trip_idle")}`} onPress={v.role === "owner" ? () => router.push({ pathname: "/van/[id]", params: { id: v.id } }) : undefined} testID={`van-open-${v.id}`} />
+          <Row icon="van-passenger" title={`${v.vehicle_id}${v.plate ? ` · ${v.plate}` : ""}`} subtitle={`${t(`vanrole_${v.role}`)} · ${t(v.trip_active ? "trip_active" : "trip_idle")}`} onPress={() => router.push({ pathname: "/van/[id]", params: { id: v.id } })} testID={`van-open-${v.id}`} />
         </Card>
       ))}
       {data && data.vans.length === 0 ? <T color={colors.muted}>{t("no_vans_yet")}</T> : null}

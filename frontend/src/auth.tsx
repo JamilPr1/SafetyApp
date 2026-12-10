@@ -22,6 +22,7 @@ export type User = {
   last_checkin_at?: string | null;
   pro?: boolean;
   pro_until?: string | null;
+  extra_seats?: number;
 };
 export type RegisterInput = { email: string; password: string; name: string; role: Role; phone: string; consent: boolean };
 

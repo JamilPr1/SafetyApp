@@ -92,6 +92,7 @@ export default function Group() {
           <Btn testID="group-upgrade-button" title={t("service_subscribe")} onPress={() => router.push("/services")} />
         </Card>
       )}
+      <Btn testID="group-messages-button" icon="message-text" title={t("messages")} onPress={() => router.push({ pathname: "/chat", params: { scope: "group", id: group.id, title: group.name } })} />
       <Card>
         <T v="sub">{t("join_code")}</T>
         <T v="small" color={colors.muted}>

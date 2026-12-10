@@ -86,6 +86,7 @@ function Nav() {
         <Stack.Screen name="van/[id]" />
         <Stack.Screen name="services" />
         <Stack.Screen name="group" />
+        <Stack.Screen name="chat" />
         <Stack.Screen name="member" />
       </Stack.Protected>
     </Stack>

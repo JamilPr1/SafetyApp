@@ -5,6 +5,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, apiCached, authHeader, BACKEND, BASE } from "@/src/api";
+import { useAuth, User } from "@/src/auth";
 import { useFail, useVans } from "@/src/hooks";
 import { useI18n } from "@/src/i18n";
 import { useTheme } from "@/src/theme";
@@ -19,7 +20,8 @@ export default function Children() {
   const qc = useQueryClient();
   const dialog = useDialog();
   const fail = useFail();
-  const { data } = useQuery({ queryKey: ["children"], queryFn: () => apiCached<{ children: any[] }>("/children") });
+  const { setUser } = useAuth();
+  const { data } = useQuery({ queryKey: ["children"], queryFn: () => apiCached<{ children: any[]; seats_used?: number; seats_allowed?: number }>("/children") });
   const vans = (useVans().data?.vans ?? []).filter((v) => v.role === "owner");
   const [form, setForm] = useState(BLANK);
   const [busy, setBusy] = useState("");
@@ -66,8 +68,27 @@ export default function Children() {
     setBusy("");
   };
 
+  const buySeat = async () => {
+    setBusy("seat");
+    try {
+      const res = await api<{ user: User }>("/billing/seat", { method: "POST" });
+      setUser(res.user);
+      await refresh();
+    } catch (e) {
+      fail(e);
+    }
+    setBusy("");
+  };
+  const full = !form.id && (data?.seats_used ?? 0) >= (data?.seats_allowed ?? 3);
+
   return (
     <Screen testID="children-screen" title={t("my_children")} back>
+      <Card>
+        <T v="sub">{t("seats_title")}</T>
+        <T color={colors.muted}>{t("seats_body")}</T>
+        <T bold testID="seats-line">{t("seats_line", { used: data?.seats_used ?? 0, allowed: data?.seats_allowed ?? 3 })}</T>
+        {full ? <Btn testID="children-buy-seat" kind="secondary" icon="account-plus" title={t("buy_seat")} loading={busy === "seat"} onPress={buySeat} /> : null}
+      </Card>
       {(data?.children ?? []).map((c) => (
         <Card key={c.id} testID={`child-card-${c.id}`}>
           <View style={{ flexDirection: "row", gap: 12, alignItems: "center" }}>
@@ -108,7 +129,7 @@ export default function Children() {
             <Chip key={v.id} testID={`child-van-${v.id}`} title={v.vehicle_id} active={form.van_id === v.id} onPress={() => setForm({ ...form, van_id: v.id })} />
           ))}
         </View>
-        <Btn testID="child-save-button" icon="plus" title={t(form.id ? "save" : "add_child")} loading={busy === "save"} disabled={!form.name.trim()} onPress={save} />
+        <Btn testID="child-save-button" icon="plus" title={t(form.id ? "save" : "add_child")} loading={busy === "save"} disabled={!form.name.trim() || full} onPress={save} />
         {form.id ? <Btn testID="child-cancel-button" kind="ghost" title={t("cancel")} onPress={() => setForm(BLANK)} /> : null}
       </Card>
     </Screen>

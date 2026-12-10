@@ -460,3 +460,29 @@ class TestPhoto:
         g = requests.get(full, timeout=30)
         assert g.status_code == 200
         assert g.headers.get("Content-Type", "").startswith("image/")
+
+
+class TestFamilySeatsAndChat:
+    def test_fourth_member_needs_a_seat_and_chat_works(self):
+        r, _, _ = register("parent")
+        assert r.status_code == 201, r.text
+        token = r.json()["access_token"]
+        van = requests.post(f"{API}/vans", json={"vehicle_id": "TEST_Seats"}, headers=auth(token), timeout=10)
+        assert van.status_code == 201, van.text
+        van_id = van.json()["id"]
+        for i in range(3):
+            child = requests.post(f"{API}/children", json={"name": f"TEST_Seat{i}"}, headers=auth(token), timeout=10)
+            assert child.status_code == 201, child.text
+        blocked = requests.post(f"{API}/children", json={"name": "TEST_SeatExtra"}, headers=auth(token), timeout=10)
+        assert blocked.status_code == 402, blocked.text
+        seat = requests.post(f"{API}/billing/seat", headers=auth(token), timeout=10)
+        assert seat.status_code == 200, seat.text
+        assert seat.json()["seats_allowed"] == 4
+        extra = requests.post(f"{API}/children", json={"name": "TEST_SeatExtra"}, headers=auth(token), timeout=10)
+        assert extra.status_code == 201, extra.text
+        sent = requests.post(f"{API}/messages", json={"scope": "van", "id": van_id, "body": "Driver, the van is ready."},
+                             headers=auth(token), timeout=10)
+        assert sent.status_code == 201, sent.text
+        listed = requests.get(f"{API}/messages", params={"scope": "van", "id": van_id}, headers=auth(token), timeout=10)
+        assert listed.status_code == 200
+        assert any(m["body"] == "Driver, the van is ready." for m in listed.json()["messages"])
