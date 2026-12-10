@@ -1,6 +1,6 @@
 # Android listing — Arfa Safety
 
-Package name in the app: `com.emergent.arfasaferoute.b0cv8o`
+Package name in the app: `com.arfa.safety`
 
 Privacy policy URL: https://www.arfasafetyapp.website/legal
 

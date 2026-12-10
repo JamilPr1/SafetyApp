@@ -168,33 +168,3 @@ with Playwright at a phone viewport and writes
 chrome (native tabs, SF Symbols, permission prompts) is checked by following
 `TEMPLATE.md` §6 to §8, not by screenshot. Give it every login through
 `memory/test_credentials.md`.
-
-## Pod conventions
-
-In the Emergent pod this template runs under supervisord; these override the
-local-run notes above.
-
-- Programs: `expo` (Metro, `/app/frontend`), `backend` (uvicorn,
-  `/app/backend`), `mongodb`. After changing
-  `.env` or `app.json`, or installing a dependency, restart and wait:
-
-  ```bash
-  sudo supervisorctl restart expo backend
-  for i in $(seq 60); do curl -sf http://localhost:8001/api/ >/dev/null && break; sleep 1; done
-  for i in $(seq 90); do curl -s -m 2 http://localhost:3000/status | grep -q 'packager-status:running' && break; sleep 2; done
-  ```
-
-- Status only after a restart you triggered: `sudo supervisorctl status expo
-  backend`. Logs: `/var/log/supervisor/expo.err.log`,
-  `expo.out.log`, `backend.err.log`, `backend.out.log`.
-- In a browser, open the preview URL. On a phone,
-  scan the Expo Go QR code. The backend answers on `8001` directly, or through
-  the preview URL under `/api`.
-- Mongo runs in the pod (`mongod --bind_ip_all`); `MONGO_URL` is `localhost`.
-- Both servers reload on code edits (Fast Refresh, uvicorn `--reload`), so
-  normal iteration needs no restart. You still restart after `.env`,
-  `app.json` or package changes, and always restart Metro before handing the
-  preview back to the user.
-- Protected, never edit (relative to the app dir): `metro.config.js`,
-  `scripts/**`, `tsconfig.json`, `eslint.config.js`, the platform keys in
-  `.env`, and `backend/pytest.ini`. Never create `eas.json`.

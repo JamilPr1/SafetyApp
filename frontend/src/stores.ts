@@ -1,4 +1,4 @@
-export const ANDROID_PACKAGE = "com.emergent.arfasaferoute.b0cv8o";
+export const ANDROID_PACKAGE = "com.arfa.safety";
 
 export const ANDROID_STORE_URL = `https://play.google.com/store/apps/details?id=${ANDROID_PACKAGE}`;
 

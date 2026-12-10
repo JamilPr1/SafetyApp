@@ -9,8 +9,8 @@ Bilingual (Urdu RTL / English) family safety app with two modes: School Van & Fa
 - Auth: email + password, Argon2 hashes, JWT bearer (7 days), token in SecureStore. Login lockout: 5 wrong tries = 15 min.
 - Map: OpenStreetMap + Leaflet inside a WebView/iframe (no map key needed; works in preview, Expo Go and builds).
 - Live updates: polling every 10 s (vans, group, alerts). Location sent every 30 s while app is open.
-- Photos: Emergent Object Storage via backend, served by short-lived signed link.
-- Push: Emergent managed relay (`send_push` inside `emit`). `EMERGENT_PUSH_KEY=placeholder` until deploy.
+- Photos: stored in MongoDB and served by a short-lived signed link.
+- Push: device tokens stored in MongoDB. Alerts are sent with Expo push after a phone registers.
 
 ## Implemented (Dec 2026, Phase 1)
 - Language picker, onboarding slides, consent, register (role: parent/driver/pilgrim), login, +92 phone normalisation.

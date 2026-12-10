@@ -28,7 +28,6 @@ from arfa import (  # noqa: E402
     background_loop,
     router as arfa_router,
     run_maintenance_once,
-    startup_storage,
 )
 
 # MongoDB connection. Missing settings must not crash the process, or Vercel cannot serve the web app.
@@ -139,8 +138,6 @@ async def start_index_build():
     app.state.index_task = asyncio.create_task(ensure_indexes()) if db is not None else None
     # A while-loop cannot live inside a Vercel function. Cron hits /api/cron/maintenance instead.
     app.state.arfa_task = None if os.environ.get("VERCEL") or db is None else asyncio.create_task(background_loop())
-    if client is not None:
-        await asyncio.to_thread(startup_storage)
 
 @app.on_event("shutdown")
 async def shutdown_db_client():

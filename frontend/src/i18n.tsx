@@ -322,7 +322,7 @@ const S: Record<string, [string, string]> = {
   message_ph: ["Write a message", "پیغام لکھیں"],
   send: ["Send", "بھیجیں"],
   no_messages: ["No messages yet. Everyone on this van or group can read this chat.", "ابھی کوئی پیغام نہیں۔ اس وین یا گروپ کا ہر فرد یہ چیٹ پڑھ سکتا ہے۔"],
-  channels_note: ["Messages stay in the app. Phone alerts and WhatsApp send only after a push key and a WhatsApp business number are connected. Live tracking updates while the driver's or member's app is open.", "پیغام ایپ میں رہتے ہیں۔ فون الرٹس اور واٹس ایپ تبھی جاتے ہیں جب پش کلید اور واٹس ایپ بزنس نمبر جڑے ہوں۔ لائیو ٹریکنگ تب اپڈیٹ ہوتی ہے جب ڈرائیور یا رکن کی ایپ کھلی ہو۔"],
+  channels_note: ["Messages stay in the app. Phone alerts send after the app is installed and notifications are allowed. WhatsApp sends after your business number is connected. Live tracking updates while the driver's or member's app is open.", "پیغام ایپ میں رہتے ہیں۔ فون الرٹس تب جاتے ہیں جب ایپ انسٹال ہو اور نوٹیفکیشن کی اجازت ہو۔ واٹس ایپ تب جاتا ہے جب آپ کا بزنس نمبر جڑا ہو۔ لائیو ٹریکنگ تب اپڈیٹ ہوتی ہے جب ڈرائیور یا رکن کی ایپ کھلی ہو۔"],
   join_group: ["Join a group", "گروپ میں شامل ہوں"],
   create_group: ["Create a group", "گروپ بنائیں"],
   create_group_hint: ["You will be the group leader.", "آپ گروپ لیڈر ہوں گے۔"],

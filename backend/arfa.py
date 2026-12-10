@@ -12,10 +12,9 @@ from typing import Annotated, Literal, Optional
 
 import httpx
 import jwt
-import requests
+from bson.binary import Binary
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
-from fastapi.concurrency import run_in_threadpool
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from jwt.exceptions import InvalidTokenError
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -73,6 +72,10 @@ ARFA_INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("created_at", ASCENDING)], name="created"),
     ],
     "files": [IndexModel([("id", ASCENDING)], name="id", unique=True)],
+    "push_tokens": [
+        IndexModel([("user_id", ASCENDING)], name="user"),
+        IndexModel([("token", ASCENDING)], name="token", unique=True),
+    ],
     "messages": [
         IndexModel([("id", ASCENDING)], name="id", unique=True),
         IndexModel([("scope", ASCENDING), ("scope_id", ASCENDING), ("created_at", ASCENDING)], name="thread"),
@@ -272,7 +275,7 @@ async def billing(user: User):
         "extra_seats": int(user.get("extra_seats") or 0), "seat_price_pkr": SEAT_PRICE_PKR,
         "covers": ["van", "umrah", "hajj"],
         "whatsapp": bool(os.environ.get("WHATSAPP_TOKEN") and os.environ.get("WHATSAPP_PHONE_ID")),
-        "push": bool(os.environ.get("EMERGENT_PUSH_KEY")),
+        "push": True,
     }
 
 
@@ -345,17 +348,14 @@ async def delete_me(user: User):
     await db.groups.update_many({"member_ids": uid}, {"$pull": {"member_ids": uid}})
     await db.alerts.delete_many({"actor_id": uid})
     await db.alerts.update_many({"recipient_ids": uid}, {"$pull": {"recipient_ids": uid}})
-    await db.files.update_many({"owner_id": uid}, {"$set": {"deleted": True}})
+    await db.files.update_many({"owner_id": uid}, {"$set": {"deleted": True}, "$unset": {"data": ""}})
+    await db.push_tokens.delete_many({"user_id": uid})
     await db.messages.delete_many({"sender_id": uid})
     await db.users.delete_one({"id": uid})
     return {"deleted": True}
 
 
-# ----------------------------------------------------------------------------- push (Emergent managed relay)
-PUSH_KEY = os.environ.get("EMERGENT_PUSH_KEY", "placeholder")
-_push = httpx.AsyncClient(base_url="https://integrations.emergentagent.com", headers={"X-Push-Key": PUSH_KEY}, timeout=10.0)
-
-
+# Phone alerts. Tokens are stored here. Delivery uses Expo's push service once a real phone registers.
 class RegisterPushBody(BaseModel):
     user_id: str
     platform: str
@@ -364,24 +364,36 @@ class RegisterPushBody(BaseModel):
 
 @router.post("/register-push", status_code=201)
 async def register_push(body: RegisterPushBody, user: User):
-    payload = {"user_id": user["id"], "platform": body.platform, "device_token": body.device_token}
-    resp = await _push.post("/api/v1/push/users/register", json=payload)
-    if resp.status_code == 401:
-        raise HTTPException(500, "EMERGENT_PUSH_KEY missing or invalid")
-    if resp.status_code >= 500:
-        raise HTTPException(502, "Push provider unavailable")
-    resp.raise_for_status()
+    token = body.device_token.strip()
+    if not token:
+        raise HTTPException(422, "Missing device token")
+    await db.push_tokens.update_one(
+        {"token": token},
+        {"$set": {"user_id": user["id"], "platform": body.platform, "updated_at": now()}},
+        upsert=True,
+    )
     return {"status": "registered"}
 
 
 async def send_push(recipients: list[str], data: dict, idempotency_key: str | None = None) -> None:
-    for i in range(0, len(recipients), 100):
-        payload: dict = {"recipients": recipients[i:i + 100], "data": data}
-        if idempotency_key:
-            payload["$idempotency_key"] = f"{idempotency_key}-{i}"
-        resp = await _push.post("/api/v1/push/trigger", json=payload)
-        if resp.status_code >= 400:
-            logger.warning("Push not delivered (%s): %s", resp.status_code, resp.text[:200])
+    rows = await db.push_tokens.find({"user_id": {"$in": recipients}}, {"_id": 0, "token": 1}).to_list(500)
+    messages = [{
+        "to": row["token"],
+        "title": data.get("title") or "Arfa Safety",
+        "body": data.get("message") or "",
+        "data": {"url": data.get("action_url") or "/alerts"},
+    } for row in rows if row.get("token")]
+    if not messages:
+        return
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        for i in range(0, len(messages), 100):
+            resp = await client.post(
+                "https://exp.host/--/api/v2/push/send",
+                json=messages[i:i + 100],
+                headers={"Accept": "application/json", "Content-Type": "application/json"},
+            )
+            if resp.status_code >= 400:
+                logger.warning("Push not delivered (%s)", resp.status_code)
 
 
 PUSH_TEXT = {
@@ -475,39 +487,6 @@ async def list_alerts(user: User):
     return {"alerts": rows}
 
 
-# ----------------------------------------------------------------------------- object storage (child photos)
-STORAGE_BASE = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
-STORAGE_URL = STORAGE_BASE.rstrip("/") + "/objstore/api/v1/storage"
-EMERGENT_KEY = os.environ.get("EMERGENT_LLM_KEY")
-APP_NAME = "arfa-safety"
-storage_key = None
-
-
-def init_storage():
-    global storage_key
-    if storage_key:
-        return storage_key
-    resp = requests.post(f"{STORAGE_URL}/init", json={"emergent_key": EMERGENT_KEY}, timeout=30)
-    resp.raise_for_status()
-    storage_key = resp.json()["storage_key"]
-    return storage_key
-
-
-def put_object(path: str, data: bytes, content_type: str) -> dict:
-    key = init_storage()
-    resp = requests.put(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key, "Content-Type": content_type},
-                        data=data, timeout=120)
-    resp.raise_for_status()
-    return resp.json()
-
-
-def get_object(path: str) -> tuple[bytes, str]:
-    key = init_storage()
-    resp = requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
-    resp.raise_for_status()
-    return resp.content, resp.headers.get("Content-Type", "application/octet-stream")
-
-
 def file_url(file_id: str | None) -> str | None:
     if not file_id:
         return None
@@ -525,13 +504,9 @@ async def download_file(file_id: str, token: str = Query(...)):
     if claims.get("scope") != "file" or claims.get("sub") != file_id:
         raise HTTPException(401, "Invalid or expired link")
     rec = await db.files.find_one({"id": file_id, "deleted": {"$ne": True}}, {"_id": 0})
-    if not rec:
+    if not rec or not rec.get("data"):
         raise HTTPException(404, "File not found")
-    try:
-        content, ctype = await run_in_threadpool(get_object, rec["storage_path"])
-    except Exception:  # noqa: BLE001
-        raise HTTPException(502, "Photo storage is unavailable")
-    return Response(content=content, media_type=rec.get("content_type") or ctype,
+    return Response(content=bytes(rec["data"]), media_type=rec.get("content_type") or "image/jpeg",
                     headers={"Cache-Control": "private, max-age=3600"})
 
 
@@ -590,7 +565,7 @@ async def update_child(child_id: str, body: ChildIn, user: User):
 async def delete_child(child_id: str, user: User):
     c = await own_child(child_id, user)
     if c.get("photo_file_id"):
-        await db.files.update_one({"id": c["photo_file_id"]}, {"$set": {"deleted": True}})
+        await db.files.update_one({"id": c["photo_file_id"]}, {"$set": {"deleted": True}, "$unset": {"data": ""}})
     await db.children.delete_one({"id": child_id})
     return {"deleted": True}
 
@@ -602,21 +577,14 @@ async def upload_child_photo(child_id: str, user: User, file: UploadFile = File(
     if not ctype.startswith("image/"):
         raise HTTPException(415, "Please choose an image")
     data = await file.read()
-    if len(data) > 5 * 1024 * 1024:
-        raise HTTPException(413, "Photo must be smaller than 5 MB")
-    ext = {"image/png": "png", "image/webp": "webp", "image/heic": "heic"}.get(ctype, "jpg")
-    path = f"{APP_NAME}/uploads/{user['id']}/{uuid.uuid4()}.{ext}"
-    try:
-        result = await run_in_threadpool(put_object, path, data, ctype)
-    except requests.HTTPError as exc:
-        if exc.response is not None and exc.response.status_code == 402:
-            raise HTTPException(402, "Photo storage is out of credits. Please try again later.")
-        raise HTTPException(502, "Photo storage is unavailable")
-    except Exception:  # noqa: BLE001
-        raise HTTPException(502, "Photo storage is unavailable")
+    if len(data) > 4 * 1024 * 1024:
+        raise HTTPException(413, "Photo must be smaller than 4 MB")
+    previous = (await own_child(child_id, user)).get("photo_file_id")
+    if previous:
+        await db.files.update_one({"id": previous}, {"$set": {"deleted": True}, "$unset": {"data": ""}})
     fid = new_id()
-    await db.files.insert_one({"id": fid, "owner_id": user["id"], "storage_path": result["path"],
-                               "content_type": ctype, "created_at": now()})
+    await db.files.insert_one({"id": fid, "owner_id": user["id"], "content_type": ctype,
+                               "data": Binary(data), "created_at": now()})
     await db.children.update_one({"id": child_id}, {"$set": {"photo_file_id": fid}})
     return child_view(await own_child(child_id, user))
 
@@ -1233,10 +1201,3 @@ async def background_loop():
         except Exception as exc:  # noqa: BLE001
             logger.error("background_loop: %s", exc)
         await asyncio.sleep(60)
-
-
-def startup_storage():
-    try:
-        init_storage()
-    except Exception as exc:  # noqa: BLE001
-        logger.error("Object storage init failed: %s", exc)

@@ -57,7 +57,7 @@ following §6 to §8 exactly.
 - **Dev**: `typescript`, `eslint` + `eslint-config-expo`, `expo-doctor`.
 - **Backend** (`backend/requirements.txt`): `fastapi`, `uvicorn`, `motor`,
   `pymongo`, `pydantic` v2, `python-dotenv`, `requests`, `pandas`, `numpy`,
-  `python-multipart`, `boto3`, `typer`, `emergentintegrations`, `pytest` +
+  `python-multipart`, `pytest` +
   `pytest-xdist`, and for auth `pyjwt`, `passlib`, `bcrypt`,
   `cryptography`, `email-validator`.
 - **Fonts**: only `assets/fonts/SpaceMono-Regular.ttf`. For a custom font, put
@@ -100,7 +100,7 @@ transitively, add it yourself), `react-native-maps`, charts
 | `frontend/src/utils/upload.ts` | `uploadForm(url, { fields, files, headers })`: the only way to send a file. Builds the multipart body correctly for web and native; see §9. |
 | `frontend/constants/testIds/` | `testID` registry, one file per feature re-exported from `index.js` (`auth.js` ships). |
 | `frontend/metro.config.js`, `tsconfig.json`, `eslint.config.js`, `scripts/**`, `package.json` `main` | Protected. Never edit. |
-| `frontend/eas.json` | Does not exist; never create it. Emergent manages builds. |
+| `frontend/eas.json` | Created when you set up your own Expo builds. |
 | `memory/test_credentials.md` | Write every seeded login here before calling the testing subagent. |
 | `test_reports/`, `tests/` | Subagent reports; backend pytest package. |
 
@@ -388,15 +388,8 @@ Logs: `/var/log/supervisor/expo.err.log`, `expo.out.log`, `backend.err.log`,
 
 ## 12. Preview versus deployed
 
-- This pod is the preview. The user deploys with the **Publish** button (top
-  right) and generates iOS/Android builds there; Emergent manages the Expo
-  account and EAS. Never suggest EAS CLI, a personal Expo account or external
-  build tools.
-- A mobile app has no hosted web frontend; `https://<app>.emergent.host` only
-  says "details not found". The deployed app is tested via the Expo Go QR code
-  in the deployment panel.
-- `EMERGENT_PUSH_KEY` in `.env` is set from "placeholder" to its real value
-  during deployment. Never edit it.
+- The website and API deploy from GitHub to Vercel. Phone builds are made with your own Expo account.
+- Child photos are stored in MongoDB. Phone alerts are sent after a device registers. WhatsApp uses your own Meta business number.
 - New `.env` keys are copied to the deployment secrets store on first deploy
   and edited there afterwards (Deployment Panel → Secrets); a redeploy does not
   overwrite them.

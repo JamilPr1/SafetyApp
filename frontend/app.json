@@ -9,7 +9,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.emergent.arfasaferoute.b0cv8o",
+      "bundleIdentifier": "com.arfa.safety",
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "Share your live location with family for safety",
         "NSPhotoLibraryUsageDescription": "Add your child's photo from your gallery"
@@ -20,7 +20,7 @@
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#102410"
       },
-      "package": "com.emergent.arfasaferoute.b0cv8o",
+      "package": "com.arfa.safety",
       "permissions": [
         "ACCESS_FINE_LOCATION",
         "ACCESS_COARSE_LOCATION",

@@ -1,5 +1,6 @@
 import React, { createContext, PropsWithChildren, useCallback, useContext, useEffect, useState } from "react";
 import { Platform } from "react-native";
+import Constants from "expo-constants";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 
@@ -47,9 +48,11 @@ export function useAuth(): Auth {
 async function registerForPush(userId: string) {
   if (Platform.OS === "web" || !Device.isDevice) return;
   try {
+    const projectId = Constants.expoConfig?.extra?.eas?.projectId;
+    if (!projectId) return;
     const { status } = await Notifications.requestPermissionsAsync();
     if (status !== "granted") return;
-    const tokenResp = await Notifications.getDevicePushTokenAsync();
+    const tokenResp = await Notifications.getExpoPushTokenAsync({ projectId });
     await api("/register-push", { body: { user_id: userId, platform: Platform.OS, device_token: tokenResp.data } });
   } catch (e) {
     console.log("push registration skipped", e);
