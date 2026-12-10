@@ -60,9 +60,13 @@ class TestAuth:
     def test_login_form_fields(self):
         r, email, pw = register("parent")
         assert r.status_code == 201
-        lr = login(email, pw)
+        lr = login(email.upper(), pw)
         assert lr.status_code == 200
         assert "access_token" in lr.json()
+
+    def test_pilgrim_role_rejected(self):
+        r, _, _ = register("pilgrim")
+        assert r.status_code == 422
 
     def test_me_401_without_token(self):
         r = requests.get(f"{API}/auth/me", timeout=10)
@@ -111,14 +115,14 @@ def viewer():
 
 @pytest.fixture(scope="module")
 def pilgrim_leader():
-    r, email, pw = register("pilgrim")
+    r, email, pw = register("parent")
     assert r.status_code == 201
     return {"token": r.json()["access_token"], "id": r.json()["user"]["id"], "email": email, "pw": pw}
 
 
 @pytest.fixture(scope="module")
 def pilgrim_member():
-    r, email, pw = register("pilgrim")
+    r, email, pw = register("parent")
     assert r.status_code == 201
     return {"token": r.json()["access_token"], "id": r.json()["user"]["id"], "email": email, "pw": pw}
 
@@ -269,9 +273,11 @@ class TestVanFlow:
 # ------------- group flow -------------
 class TestGroupFlow:
     def test_group_full(self, pilgrim_leader, pilgrim_member, parent_a):
-        # Parent cannot create pilgrim group
-        r = requests.post(f"{API}/groups", json={"name": "TEST_Grp"}, headers=auth(parent_a["token"]), timeout=10)
-        assert r.status_code == 403
+        # Umrah is a service on every account, not a separate pilgrim login.
+        r = requests.post(f"{API}/groups", json={"name": "TEST_ParentGrp"}, headers=auth(parent_a["token"]), timeout=10)
+        assert r.status_code == 201, r.text
+        r = requests.post(f"{API}/groups/leave", headers=auth(parent_a["token"]), timeout=10)
+        assert r.status_code == 200
 
         # Leader creates group
         r = requests.post(f"{API}/groups", json={"name": "TEST_Grp"}, headers=auth(pilgrim_leader["token"]), timeout=10)
@@ -279,10 +285,6 @@ class TestGroupFlow:
         g = r.json()["group"]
         join_code = g["join_code"]
         pilgrim_leader["group_id"] = g["id"]
-
-        # Parent cannot join pilgrim group
-        r = requests.post(f"{API}/groups/join", json={"code": join_code}, headers=auth(parent_a["token"]), timeout=10)
-        assert r.status_code == 403
 
         # Member joins
         r = requests.post(f"{API}/groups/join", json={"code": join_code}, headers=auth(pilgrim_member["token"]), timeout=10)
@@ -323,6 +325,13 @@ class TestGroupFlow:
         r = requests.get(f"{API}/group", headers=auth(pilgrim_leader["token"]), timeout=10)
         member = [m for m in r.json()["group"]["members"] if m["id"] == pilgrim_member["id"]][0]
         assert member["location"] is None
+
+        # Live pins for the month need the Rs 50 monitoring plan
+        r = requests.post(f"{API}/billing/subscribe", headers=auth(pilgrim_leader["token"]), timeout=10)
+        assert r.status_code == 200
+        assert r.json()["user"]["pro"] is True
+        r = requests.post(f"{API}/billing/subscribe", headers=auth(pilgrim_member["token"]), timeout=10)
+        assert r.status_code == 200
 
         # Enable sharing
         r = requests.put(f"{API}/me", json={"share_location": True}, headers=auth(pilgrim_member["token"]), timeout=10)
@@ -367,9 +376,9 @@ class TestGroupFlow:
         assert member["lost_at"] is None
 
     def test_leader_leaving_deletes_group(self):
-        r, e1, p1 = register("pilgrim")
+        r, e1, p1 = register("parent")
         leader_token = r.json()["access_token"]
-        r, e2, p2 = register("pilgrim")
+        r, e2, p2 = register("driver")
         member_token = r.json()["access_token"]
 
         r = requests.post(f"{API}/groups", json={"name": "TEST_Leave"}, headers=auth(leader_token), timeout=10)

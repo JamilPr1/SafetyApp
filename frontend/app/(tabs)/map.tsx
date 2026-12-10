@@ -189,6 +189,12 @@ function GroupMap() {
             <Switch testID="share-location-switch" value={!!user?.share_location} onValueChange={toggleShare} trackColor={{ true: colors.brandPrimary, false: colors.borderStrong }} />
           </View>
         </Card>
+        {!user?.pro ? (
+          <Card testID="group-pro-card" style={{ backgroundColor: colors.brandTertiary }}>
+            <T color={colors.onBrandTertiary}>{t("monitor_locked")}</T>
+            <Btn testID="group-map-upgrade" title={t("service_subscribe")} onPress={() => router.push("/services")} />
+          </Card>
+        ) : null}
         <Card testID="group-summary-card">
           <T v="sub">{group.name}</T>
           <T v="small" color={colors.muted}>

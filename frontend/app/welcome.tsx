@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 
@@ -21,6 +21,8 @@ export default function Welcome() {
   const { colors } = useTheme();
   const router = useRouter();
   const [step, setStep] = useState(0);
+  const { width } = useWindowDimensions();
+  const imageHeight = Math.min(220, Math.max(140, Math.round(width * 0.42)));
 
   if (step === 0) {
     return (
@@ -45,7 +47,7 @@ export default function Welcome() {
     const s = SLIDES[step - 1];
     return (
       <Screen testID={`welcome-slide-${step}`}>
-        {s.image ? <Image source={{ uri: s.image }} style={{ height: 200, borderRadius: 24 }} contentFit="cover" /> : null}
+        {s.image ? <Image source={{ uri: s.image }} style={{ width: "100%", height: imageHeight, borderRadius: 24 }} contentFit="cover" /> : null}
         <Icon name={s.icon} size={56} color={colors.brandPrimary} />
         <T v="title">{t(s.title)}</T>
         <T v="sub" style={{ fontWeight: "400" }}>

@@ -22,7 +22,13 @@ export default function Login() {
     setError("");
     setBusy(true);
     try {
-      await signIn(email.trim(), password);
+      const clean = email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+        setError(t("email_invalid"));
+        setBusy(false);
+        return;
+      }
+      await signIn(clean, password);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : t("no_connection"));
       setBusy(false);
@@ -37,7 +43,7 @@ export default function Login() {
           {t("login_title")}
         </T>
       </View>
-      <Field testID="login-email-input" label={t("email")} value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="email" />
+      <Field testID="login-email-input" label={t("email")} value={email} onChangeText={setEmail} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="email" inputMode="email" textContentType="emailAddress" />
       <Field testID="login-password-input" label={t("password")} value={password} onChangeText={setPassword} secureTextEntry onSubmitEditing={submit} />
       {error ? (
         <T testID="login-error" color={colors.error}>

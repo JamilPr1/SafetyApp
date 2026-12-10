@@ -97,7 +97,7 @@ export default function Sos() {
       <T center color={colors.muted}>
         {t("sos_hint")}
       </T>
-      {user?.role === "pilgrim" ? <Btn testID="lost-button" kind="danger" icon="hand-heart" title={t("im_lost")} loading={busy === "lost"} onPress={() => trigger("lost")} style={{ minHeight: 64 }} /> : null}
+      <Btn testID="lost-button" kind="danger" icon="hand-heart" title={t("im_lost")} loading={busy === "lost"} onPress={() => trigger("lost")} style={{ minHeight: 64 }} />
       <Btn testID="im-ok-button" icon="check-circle" title={t("im_ok")} loading={busy === "ok"} onPress={checkin} style={{ minHeight: 64 }} />
       <Btn testID="sms-button" kind="secondary" icon="message-text" title={t("sms_fallback")} onPress={sms} />
 

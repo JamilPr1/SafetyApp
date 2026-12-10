@@ -20,6 +20,8 @@ export type User = {
   share_location: boolean;
   checkin_interval_min: number;
   last_checkin_at?: string | null;
+  pro?: boolean;
+  pro_until?: string | null;
 };
 export type RegisterInput = { email: string; password: string; name: string; role: Role; phone: string; consent: boolean };
 
@@ -96,7 +98,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
   }, [signOut]);
 
   const signIn = useCallback(
-    async (email: string, password: string) => start(await api("/auth/login", { form: { username: email, password } })),
+    async (email: string, password: string) => start(await api("/auth/login", { form: { username: email.trim().toLowerCase(), password } })),
     [start],
   );
   const register = useCallback(async (input: RegisterInput) => start(await api("/auth/register", { body: input })), [start]);

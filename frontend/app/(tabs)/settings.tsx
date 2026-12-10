@@ -47,7 +47,7 @@ export default function Settings() {
         <Row testID="settings-profile" icon="card-account-details" title={t("profile_medical")} onPress={() => router.push("/profile")} />
         {user?.role === "parent" ? <Row testID="settings-children" icon="human-child" title={t("my_children")} onPress={() => router.push("/children")} /> : null}
         <Row testID="settings-vans" icon="van-passenger" title={t("vans_trips")} subtitle={t("vans_trips_hint")} onPress={() => router.push("/vans")} />
-        {user?.role === "pilgrim" ? <Row testID="settings-group" icon="account-group" title={t("my_group")} onPress={() => router.push("/group")} /> : null}
+        <Row testID="settings-services" icon="shield-check" title={t("services_title")} subtitle={user?.pro ? t("service_monitor") : t("service_umrah")} onPress={() => router.push("/services")} />
       </Card>
       <Card>
         <T bold>{t("emergency_numbers")}</T>

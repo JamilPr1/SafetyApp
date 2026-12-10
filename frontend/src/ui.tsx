@@ -1,6 +1,6 @@
 // Shared building blocks: themed text, buttons, inputs, screen frame and in-app dialogs.
 import React, { createContext, PropsWithChildren, ReactNode, useCallback, useContext, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, StyleProp, Text, TextInput, TextInputProps, TextProps, TextStyle, View, ViewStyle } from "react-native";
+import { ActivityIndicator, Modal, Pressable, StyleProp, Text, TextInput, TextInputProps, TextProps, TextStyle, useWindowDimensions, View, ViewStyle } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -148,17 +148,22 @@ export function OfflineBanner() {
   );
 }
 
-type ScreenProps = PropsWithChildren<{ title?: string; back?: boolean; profile?: boolean; scroll?: boolean; testID?: string }>;
+type ScreenProps = PropsWithChildren<{ title?: string; back?: boolean; profile?: boolean; scroll?: boolean; wide?: boolean; testID?: string }>;
 
-export function Screen({ title, back, profile, scroll = true, children, testID }: ScreenProps) {
+export function Screen({ title, back, profile, scroll = true, wide, children, testID }: ScreenProps) {
   const { colors } = useTheme();
   const { rtl } = useI18n();
   const router = useRouter();
   const s = useStyles();
+  const { width } = useWindowDimensions();
+  const pad = width < 380 ? 12 : 20;
+  const max = wide ? 960 : 480;
+  const frame: ViewStyle = { width: "100%", maxWidth: scroll ? max : undefined, alignSelf: "center", padding: pad, gap: 16, paddingBottom: 48 };
+  const headerStyle = scroll ? [s.header, { width: "100%" as const, maxWidth: max, alignSelf: "center" as const, paddingHorizontal: pad }] : s.header;
   return (
     <SafeAreaView testID={testID} edges={back ? ["top", "bottom"] : ["top"]} style={{ flex: 1, backgroundColor: colors.surface, direction: rtl ? "rtl" : "ltr" }}>
       {title !== undefined ? (
-        <View style={s.header}>
+        <View style={headerStyle}>
           {back ? (
             <Pressable testID="back-button" accessibilityRole="button" onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))} style={s.iconBtn}>
               <Icon name={rtl ? "arrow-right" : "arrow-left"} size={26} color={colors.onSurface} />
@@ -176,7 +181,7 @@ export function Screen({ title, back, profile, scroll = true, children, testID }
       ) : null}
       <OfflineBanner />
       {scroll ? (
-        <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 48 }}>
+        <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" contentContainerStyle={frame}>
           {children}
         </KeyboardAwareScrollView>
       ) : (
@@ -224,7 +229,7 @@ export function DialogProvider({ children }: PropsWithChildren) {
       {children}
       <Modal visible={!!state} transparent animationType="fade" onRequestClose={() => close(false)}>
         <View style={s.backdrop}>
-          <View testID="dialog" style={[s.dialog, { direction: rtl ? "rtl" : "ltr" }]}>
+          <View testID="dialog" style={[s.dialog, { direction: rtl ? "rtl" : "ltr", width: "100%", maxWidth: 480, alignSelf: "center" }]}>
             <T v="sub">{state?.title}</T>
             <T testID="dialog-message">{state?.message}</T>
             <Btn testID="dialog-ok" title={state?.opts.ok ?? t("ok")} kind={state?.opts.danger ? "danger" : "primary"} onPress={() => close(true)} />

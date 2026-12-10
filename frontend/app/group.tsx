@@ -11,7 +11,7 @@ import { useI18n } from "@/src/i18n";
 import { LANDMARKS } from "@/src/location";
 import { MapView, Marker } from "@/src/MapView";
 import { useTheme } from "@/src/theme";
-import { Btn, Card, Field, Row, Screen, T, useDialog } from "@/src/ui";
+import { Btn, Card, Field, fmtTime, Row, Screen, T, useDialog } from "@/src/ui";
 
 const HARAM = { lat: 21.4225, lng: 39.8262, zoom: 14 };
 
@@ -43,14 +43,6 @@ export default function Group() {
     }
     setBusy("");
   };
-
-  if (user?.role !== "pilgrim") {
-    return (
-      <Screen testID="group-screen" title={t("my_group")} back>
-        <T>{t("group_pilgrims_only")}</T>
-      </Screen>
-    );
-  }
 
   if (!group) {
     return (
@@ -87,6 +79,19 @@ export default function Group() {
 
   return (
     <Screen testID="group-screen" title={group.name} back>
+      {user?.pro ? (
+        <Card>
+          <T bold color={colors.success}>
+            {t("service_active")} {fmtTime(user.pro_until)}
+          </T>
+        </Card>
+      ) : (
+        <Card style={{ backgroundColor: colors.brandTertiary }}>
+          <T bold color={colors.onBrandTertiary}>{t("service_monitor")}</T>
+          <T color={colors.onBrandTertiary}>{t("monitor_locked")}</T>
+          <Btn testID="group-upgrade-button" title={t("service_subscribe")} onPress={() => router.push("/services")} />
+        </Card>
+      )}
       <Card>
         <T v="sub">{t("join_code")}</T>
         <T v="small" color={colors.muted}>

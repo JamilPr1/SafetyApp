@@ -141,7 +141,23 @@ class ProfileIn(BaseModel):
     checkin_interval_min: Optional[int] = Field(None, ge=0, le=1440)
 
 
+PRO_PRICE_PKR = 50
+PRO_DAYS = 30
+
+
+def is_pro(u: dict) -> bool:
+    until = u.get("pro_until")
+    if not until:
+        return False
+    if isinstance(until, str):
+        until = datetime.fromisoformat(until)
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=timezone.utc)
+    return until > now()
+
+
 def pub(u: dict) -> dict:
+    until = u.get("pro_until")
     return {
         "id": u["id"], "email": u["email"], "name": u["name"], "role": u["role"], "phone": u.get("phone", ""),
         "emergency_contacts": u.get("emergency_contacts", []),
@@ -149,6 +165,8 @@ def pub(u: dict) -> dict:
         "share_location": u.get("share_location", False),
         "checkin_interval_min": u.get("checkin_interval_min", 0),
         "last_checkin_at": u.get("last_checkin_at"),
+        "pro": is_pro(u),
+        "pro_until": until.isoformat() if hasattr(until, "isoformat") else until,
     }
 
 
@@ -182,6 +200,8 @@ def need_role(user: dict, *roles: str):
 
 @router.post("/auth/register", status_code=201)
 async def register(body: RegisterIn):
+    if body.role == "pilgrim":
+        raise HTTPException(422, "Choose Parent or Driver. Umrah is a service inside the app.")
     if not body.consent:
         raise HTTPException(422, "Consent is required to create an account")
     email = str(body.email).lower()
@@ -217,6 +237,26 @@ async def login(form: Annotated[OAuth2PasswordRequestForm, Depends()]):
 @router.get("/auth/me")
 async def me(user: User):
     return pub(user)
+
+
+@router.get("/billing")
+async def billing(user: User):
+    return {"price_pkr": PRO_PRICE_PKR, "days": PRO_DAYS, "pro": is_pro(user), "pro_until": pub(user)["pro_until"]}
+
+
+@router.post("/billing/subscribe")
+async def subscribe(user: User):
+    """One month of full monitoring. Store receipt checks can call this after Play / App Store billing."""
+    start = user.get("pro_until")
+    if isinstance(start, str):
+        start = datetime.fromisoformat(start)
+    if start is not None and start.tzinfo is None:
+        start = start.replace(tzinfo=timezone.utc)
+    base = start if start and start > now() else now()
+    until = base + timedelta(days=PRO_DAYS)
+    await db.users.update_one({"id": user["id"]}, {"$set": {"pro_until": until}})
+    user["pro_until"] = until
+    return {"price_pkr": PRO_PRICE_PKR, "days": PRO_DAYS, "user": pub(user)}
 
 
 @router.put("/me")
@@ -702,14 +742,18 @@ async def my_group(user: dict, leader: bool = False) -> dict:
     return g
 
 
-async def group_view(g: dict, uid: str) -> dict:
+async def group_view(g: dict, user: dict) -> dict:
+    uid = user["id"]
+    viewer_pro = is_pro(user)
     members = await db.users.find({"id": {"$in": g["member_ids"]}}, {"_id": 0, "password_hash": 0}).to_list(500)
     out = []
     for m in members:
         visible = m.get("share_location") or m.get("lost_at")
+        # Free accounts see that someone is sharing. Live pins for a full month need Pro, except an SOS / lost alert.
+        show_live = visible and (viewer_pro or m.get("lost_at"))
         out.append({"id": m["id"], "name": m["name"], "phone": m.get("phone", ""),
                     "is_leader": m["id"] == g["leader_id"], "sharing": bool(m.get("share_location")),
-                    "location": m.get("last_location") if visible else None, "lost_at": m.get("lost_at")})
+                    "location": m.get("last_location") if show_live else None, "lost_at": m.get("lost_at")})
     out.sort(key=lambda x: (not x["is_leader"], x["name"].lower()))
     return {"id": g["id"], "name": g["name"], "join_code": g["join_code"], "leader_id": g["leader_id"],
             "is_leader": g["leader_id"] == uid, "members": out,
@@ -719,30 +763,28 @@ async def group_view(g: dict, uid: str) -> dict:
 @router.get("/group")
 async def get_group(user: User):
     g = await db.groups.find_one({"member_ids": user["id"]}, {"_id": 0})
-    return {"group": await group_view(g, user["id"]) if g else None}
+    return {"group": await group_view(g, user) if g else None}
 
 
 @router.post("/groups", status_code=201)
 async def create_group(body: GroupIn, user: User):
-    need_role(user, "pilgrim")
     if await db.groups.find_one({"member_ids": user["id"]}, {"_id": 1}):
         raise HTTPException(409, "Leave your current group first")
     g = {"id": new_id(), "name": body.name.strip(), "leader_id": user["id"], "join_code": new_code(),
          "member_ids": [user["id"]], "meeting_points": [], "itinerary": [], "created_at": now()}
     await db.groups.insert_one(dict(g))
-    return {"group": await group_view(g, user["id"])}
+    return {"group": await group_view(g, user)}
 
 
 @router.post("/groups/join")
 async def join_group(body: CodeIn, user: User):
-    need_role(user, "pilgrim")
     if await db.groups.find_one({"member_ids": user["id"]}, {"_id": 1}):
         raise HTTPException(409, "Leave your current group first")
     g = await db.groups.find_one({"join_code": body.code.strip().upper()}, {"_id": 0})
     if not g:
         raise HTTPException(404, "No group found for this code")
     await db.groups.update_one({"id": g["id"]}, {"$addToSet": {"member_ids": user["id"]}})
-    return {"group": await group_view(await my_group(user), user["id"])}
+    return {"group": await group_view(await my_group(user), user)}
 
 
 @router.post("/groups/leave")
@@ -761,7 +803,7 @@ async def remove_member(member_id: str, user: User):
     if member_id == user["id"]:
         raise HTTPException(400, "The leader cannot be removed")
     await db.groups.update_one({"id": g["id"]}, {"$pull": {"member_ids": member_id}})
-    return {"group": await group_view(await my_group(user), user["id"])}
+    return {"group": await group_view(await my_group(user), user)}
 
 
 @router.get("/groups/members/{member_id}/medical")
@@ -778,28 +820,28 @@ async def member_medical(member_id: str, user: User):
 async def add_meeting_point(body: MeetingPointIn, user: User):
     g = await my_group(user, leader=True)
     await db.groups.update_one({"id": g["id"]}, {"$push": {"meeting_points": {"id": new_id(), **body.model_dump()}}})
-    return {"group": await group_view(await my_group(user), user["id"])}
+    return {"group": await group_view(await my_group(user), user)}
 
 
 @router.delete("/groups/meeting-points/{item_id}")
 async def delete_meeting_point(item_id: str, user: User):
     g = await my_group(user, leader=True)
     await db.groups.update_one({"id": g["id"]}, {"$pull": {"meeting_points": {"id": item_id}}})
-    return {"group": await group_view(await my_group(user), user["id"])}
+    return {"group": await group_view(await my_group(user), user)}
 
 
 @router.post("/groups/itinerary", status_code=201)
 async def add_itinerary(body: ItineraryIn, user: User):
     g = await my_group(user, leader=True)
     await db.groups.update_one({"id": g["id"]}, {"$push": {"itinerary": {"id": new_id(), **body.model_dump()}}})
-    return {"group": await group_view(await my_group(user), user["id"])}
+    return {"group": await group_view(await my_group(user), user)}
 
 
 @router.delete("/groups/itinerary/{item_id}")
 async def delete_itinerary(item_id: str, user: User):
     g = await my_group(user, leader=True)
     await db.groups.update_one({"id": g["id"]}, {"$pull": {"itinerary": {"id": item_id}}})
-    return {"group": await group_view(await my_group(user), user["id"])}
+    return {"group": await group_view(await my_group(user), user)}
 
 
 # ----------------------------------------------------------------------------- personal location, SOS, check-in

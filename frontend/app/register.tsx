@@ -8,10 +8,9 @@ import { useI18n } from "@/src/i18n";
 import { useTheme } from "@/src/theme";
 import { Btn, Field, Icon, IconName, Screen, T } from "@/src/ui";
 
-const ROLES: { role: Role; icon: IconName }[] = [
+const ROLES: { role: Extract<Role, "parent" | "driver">; icon: IconName }[] = [
   { role: "parent", icon: "account-child" },
   { role: "driver", icon: "van-passenger" },
-  { role: "pilgrim", icon: "mosque" },
 ];
 
 export default function Register() {
@@ -31,7 +30,13 @@ export default function Register() {
     if (form.password.length < 8) return setError(t("password_short"));
     setBusy(true);
     try {
-      await register({ ...form, name: form.name.trim(), email: form.email.trim(), role, consent });
+      const email = form.email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        setError(t("email_invalid"));
+        setBusy(false);
+        return;
+      }
+      await register({ ...form, name: form.name.trim(), email, role, consent });
     } catch (e) {
       setError(e instanceof ApiError ? e.message : t("no_connection"));
       setBusy(false);
@@ -41,7 +46,7 @@ export default function Register() {
   return (
     <Screen testID="register-screen" title={t("create_account")}>
       <T color={colors.muted}>{t("choose_role")}</T>
-      <View style={{ flexDirection: "row", gap: 8 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {ROLES.map(({ role: r, icon }) => {
           const on = role === r;
           return (
@@ -49,7 +54,7 @@ export default function Register() {
               key={r}
               testID={`role-${r}-button`}
               onPress={() => setRole(r)}
-              style={{ flex: 1, minHeight: 96, borderRadius: 16, borderWidth: 2, alignItems: "center", justifyContent: "center", gap: 4, padding: 8, borderColor: on ? colors.brandPrimary : colors.border, backgroundColor: on ? colors.brandTertiary : colors.surface }}
+              style={{ flexGrow: 1, flexBasis: 140, minHeight: 96, borderRadius: 16, borderWidth: 2, alignItems: "center", justifyContent: "center", gap: 4, padding: 8, borderColor: on ? colors.brandPrimary : colors.border, backgroundColor: on ? colors.brandTertiary : colors.surface }}
             >
               <Icon name={icon} size={32} color={on ? colors.onBrandTertiary : colors.muted} />
               <T v="small" bold center color={on ? colors.onBrandTertiary : colors.onSurface}>
