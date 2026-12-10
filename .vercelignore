@@ -1,0 +1,7 @@
+.local
+.venv
+venv
+node_modules
+.expo
+.metro-cache
+*.zip
