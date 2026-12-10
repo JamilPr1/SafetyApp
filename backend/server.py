@@ -32,7 +32,7 @@ from arfa import (  # noqa: E402
 )
 
 # MongoDB connection. Missing settings must not crash the process, or Vercel cannot serve the web app.
-mongo_url = os.environ.get("MONGO_URL", "").strip()
+mongo_url = (os.environ.get("MONGO_URL") or os.environ.get("MONGODB_URI") or "").strip()
 client = AsyncIOMotorClient(mongo_url) if mongo_url else None
 db = client[os.environ.get("DB_NAME", "arfa_safety")] if client is not None else None
 
@@ -121,7 +121,7 @@ async def require_database(request: Request, call_next):
     if client is None and (request.url.path == "/api" or request.url.path.startswith("/api/")):
         return JSONResponse(
             status_code=503,
-            content={"detail": "Database is not configured. Set MONGO_URL, DB_NAME, and JWT_SECRET."},
+            content={"detail": "Database is not configured. Set MONGODB_URI or MONGO_URL, DB_NAME, and JWT_SECRET."},
         )
     return await call_next(request)
 

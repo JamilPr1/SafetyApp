@@ -26,7 +26,7 @@ from pymongo import ASCENDING, DESCENDING, IndexModel
 load_dotenv(Path(__file__).parent / ".env")
 logger = logging.getLogger("arfa")
 
-_mongo_url = os.environ.get("MONGO_URL", "").strip()
+_mongo_url = (os.environ.get("MONGO_URL") or os.environ.get("MONGODB_URI") or "").strip()
 db = AsyncIOMotorClient(_mongo_url, tz_aware=True)[os.environ.get("DB_NAME", "arfa_safety")] if _mongo_url else None
 
 JWT_SECRET = os.environ.get("JWT_SECRET", "")
