@@ -1,0 +1,215 @@
+{
+  "app_name": "Arfa Safety App",
+  "personality": "1 iOS-Native Clean",
+  "personality_one_liner": "A calm, trustworthy, and highly accessible safety companion that provides peace of mind for families and pilgrims.",
+  "color": {
+    "light": {
+      "surface": "#FFFFFF",
+      "onSurface": "#1C1C1E",
+      "surfaceSecondary": "#F2F2F7",
+      "onSurfaceSecondary": "#1C1C1E",
+      "surfaceTertiary": "#E5E5EA",
+      "onSurfaceTertiary": "#1C1C1E",
+      "surfaceInverse": "#1C1C1E",
+      "onSurfaceInverse": "#FFFFFF",
+      "brand": "#006600",
+      "brandPrimary": "#006600",
+      "onBrandPrimary": "#FFFFFF",
+      "brandSecondary": "#004D00",
+      "onBrandSecondary": "#FFFFFF",
+      "brandTertiary": "#E6F0E6",
+      "onBrandTertiary": "#004D00",
+      "success": "#34C759",
+      "onSuccess": "#FFFFFF",
+      "warning": "#FF9500",
+      "onWarning": "#FFFFFF",
+      "error": "#FF5E3A",
+      "onError": "#FFFFFF",
+      "info": "#007AFF",
+      "onInfo": "#FFFFFF",
+      "border": "#E5E5EA",
+      "borderStrong": "#C7C7CC",
+      "divider": "#E5E5EA",
+      "muted": "#8E8E93",
+      "onBrand": "#FFFFFF",
+      "sos": "#FF3B30",
+      "onSos": "#FFFFFF"
+    },
+    "dark": {
+      "surface": "#121A12",
+      "onSurface": "#FFFFFF",
+      "surfaceSecondary": "#1E291E",
+      "onSurfaceSecondary": "#FFFFFF",
+      "surfaceTertiary": "#2C3D2C",
+      "onSurfaceTertiary": "#FFFFFF",
+      "surfaceInverse": "#FFFFFF",
+      "onSurfaceInverse": "#121A12",
+      "brand": "#008800",
+      "brandPrimary": "#248A24",
+      "onBrandPrimary": "#FFFFFF",
+      "brandSecondary": "#339933",
+      "onBrandSecondary": "#FFFFFF",
+      "brandTertiary": "#1E331E",
+      "onBrandTertiary": "#80E680",
+      "success": "#32D74B",
+      "onSuccess": "#FFFFFF",
+      "warning": "#FF9F0A",
+      "onWarning": "#FFFFFF",
+      "error": "#FF6961",
+      "onError": "#FFFFFF",
+      "info": "#0A84FF",
+      "onInfo": "#FFFFFF",
+      "border": "#2C3D2C",
+      "borderStrong": "#3A523A",
+      "divider": "#2C3D2C",
+      "muted": "#98989D",
+      "onBrand": "#FFFFFF",
+      "sos": "#FF453A",
+      "onSos": "#FFFFFF"
+    }
+  },
+  "typography": {
+    "displayFontFamily": "Plus Jakarta Sans",
+    "textFontFamily": "Plus Jakarta Sans",
+    "urduFontFamily": "Noto Nastaliq Urdu",
+    "scale": {
+      "sm": 14,
+      "base": 16,
+      "lg": 18,
+      "xl": 22,
+      "2xl": 28
+    }
+  },
+  "spacing": {
+    "rule": "Generous spacing. Maintain at least 48pt for all touch targets. Ensure text boxes for Urdu are dynamically sized with extra padding to accommodate the Nastaliq vertical script without cropping.",
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "2xl": 32,
+    "3xl": 48
+  },
+  "radius_tokens": {
+    "sm": 8,
+    "md": 16,
+    "lg": 24,
+    "pill": 999
+  },
+  "shadow_tier": "1",
+  "navigation": "bottom_tabs",
+  "icon_set": "Ionicons",
+  "glassmorphism": {
+    "enabled": true,
+    "do's": [
+      "Use on the bottom tab bar.",
+      "Use on bottom sheet drag handles and sticky headers to provide layered depth above the map.",
+      "Keep the map interface extremely clean; rely on bottom sheets for functional controls."
+    ],
+    "dont's": [
+      "Do not blur critical alert cards or the SOS modal, they need absolute high contrast.",
+      "Avoid heavy blur on elements containing Noto Nastaliq Urdu as it affects readability for elderly users."
+    ]
+  },
+  "platform_libraries": {
+    "glass": {
+      "ios": "expo-glass-effect",
+      "android": "expo-blur",
+      "low_end_android_fallback": "solid surfaceSecondary"
+    },
+    "image": "expo-image",
+    "blur": "expo-blur",
+    "bottom_sheet": "@gorhom/bottom-sheet",
+    "animation": "react-native-reanimated",
+    "gesture": "react-native-gesture-handler",
+    "fonts": "expo-font"
+  },
+  "screens": [
+    {
+      "name": "Onboarding & Language",
+      "purpose": "Language picker (English/Urdu) followed by clear consent screens and role selection (Parent/Driver/Pilgrim).",
+      "states": {
+        "loading": "Spinner in brand primary.",
+        "empty": "N/A",
+        "error": "Standard iOS style alert for network issues."
+      },
+      "layout": "Full screen layout. Bottom sticky CTA (min 56pt height). Text must be exceptionally large, specifically highlighting Nastaliq fonts correctly. Use friendly illustrations to set a calm tone."
+    },
+    {
+      "name": "Live Map (Home)",
+      "purpose": "Live tracking of either School Van or Pilgrim group, featuring a map-first view with a draggable sheet for members.",
+      "states": {
+        "loading": "Map skeleton or branded loading overlay.",
+        "empty": "Illustration indicating 'No Active Trip' with a clear primary CTA to start one.",
+        "error": "Map error fallback showing 'Offline Mode' with SMS emergency option."
+      },
+      "layout": "Map occupies the full screen under a transparent/glass top header. A Gorhom Bottom Sheet holds the member list, driver boarding checklist, or meeting points. Center tab bar icon is an oversized, warm-orange SOS button breaking the tab bar line."
+    },
+    {
+      "name": "Alerts",
+      "purpose": "A scannable feed of notifications (Boarded, Dropped off, Geofence alerts, low battery).",
+      "states": {
+        "loading": "List skeleton.",
+        "empty": "Quiet illustration 'All is well' emphasizing calm and safety.",
+        "error": "Retry button for fetching alerts."
+      },
+      "layout": "Single column list. Clear grouping by date. Use `surfaceSecondary` cards with `md` margin. Warnings (orange) and Info (green/blue) use semantic colored icons inside tinted containers."
+    },
+    {
+      "name": "SOS / I'm Lost",
+      "purpose": "Emergency trigger sending location and SMS fallback, displaying emergency numbers (15/1122, 999/998).",
+      "states": {
+        "loading": "Sending state with circular progress.",
+        "empty": "N/A",
+        "error": "Immediate fallback to native SMS composer."
+      },
+      "layout": "Full screen overlay/modal. Giant press-and-hold (or slide) action to prevent accidental taps. High contrast `error` (red/orange) surface. Includes an 'I'm OK' check-in button prominently to cancel."
+    },
+    {
+      "name": "Settings & Medical Card",
+      "purpose": "Manage app preferences, language, privacy, data deletion, and view pilgrim medical info.",
+      "states": {
+        "loading": "Skeleton rows.",
+        "empty": "N/A",
+        "error": "Retry data fetch."
+      },
+      "layout": "iOS-native grouped list style (`surfaceSecondary` rows on a `surface` or slightly distinct background). Standard left-icon, title, right-chevron format. Minimum 56pt row height for touch accessibility."
+    }
+  ],
+  "images": {
+    "onboarding_family": {
+      "url": "https://images.unsplash.com/photo-1622996061359-0da030a44e6b?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2MjJ8MHwxfHNlYXJjaHwxfHxtdXNsaW0lMjBmYW1pbHklMjB2ZWN0b3IlMjBpbGx1c3RyYXRpb24lMjBmcmllbmRseXxlbnwwfHx8fDE3OTY5MTQyNzR8MA&ixlib=rb-4.1.0&q=85",
+      "alt": "Friendly Muslim family illustration"
+    },
+    "onboarding_hajj": {
+      "url": "https://images.unsplash.com/photo-1723640321874-c2bd2cead914?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDk1ODF8MHwxfHNlYXJjaHwxfHxtZWNjYSUyMGthYWJhJTIwdmVjdG9yJTIwaWxsdXN0cmF0aW9ufGVufDB8fHx8MTc5NjkxNDI3M3ww&ixlib=rb-4.1.0&q=85",
+      "alt": "Mecca Kaaba illustration"
+    },
+    "van_checklist": {
+      "url": "https://images.unsplash.com/photo-1534481016308-0fca71578ae5?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjY2NzN8MHwxfHNlYXJjaHwxfHxzY2hvb2wlMjB2YW4lMjBzYWZldHklMjB2ZWN0b3IlMjBpbGx1c3RyYXRpb258ZW58MHx8fHwxNzk2OTE0Mjc0fDA&ixlib=rb-4.1.0&q=85",
+      "alt": "School van safety checklist"
+    },
+    "map_tracking": {
+      "url": "https://images.unsplash.com/photo-1587937533522-b2294fd611f5?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMzN8MHwxfHNlYXJjaHwxfHxtYXAlMjBsb2NhdGlvbiUyMHRyYWNraW5nJTIwaWxsdXN0cmF0aW9ufGVufDB8fHx8MTc5NjkxNDI3NHww&ixlib=rb-4.1.0&q=85",
+      "alt": "Map location tracking illustration"
+    }
+  },
+  "instructions_to_main_agent": [
+    "CRITICAL: Accessibility is the top priority. All interactive components MUST have a minimum hit height of 48pt. Apply `<Pressable hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>` if visually smaller.",
+    "CRITICAL: For Urdu localization, strictly use 'Noto Nastaliq Urdu' via `expo-font`. Nastaliq requires significantly taller line heights and padding than standard fonts to prevent ascender/descender clipping.",
+    "CRITICAL: Base text size is bumped to 16pt (from standard 14pt) to accommodate elderly pilgrims. Maintain WCAG AA contrast, ensuring text on all primary/brand elements is crisp white.",
+    "Implement a Map + Bottom Sheet layout for the core tracker. The map should be clean and distraction-free, with a Gorhom bottom sheet containing draggable lists of children/pilgrims.",
+    "The tab bar MUST feature a prominent, oversized, center 'SOS' button in the `#FF5E3A` or `#FF3B30` error token color. This button should be easily accessible but require a long press or confirmation sheet to trigger.",
+    "In the event of network failure (common during Hajj or transit), UI must seamlessly fall back to an 'Offline Mode' that allows dispatching an SMS with current GPS coordinates.",
+    "Ensure both Light and Dark mode tokens provided in the design guidelines are correctly wired in the Expo React Native app. Dark mode surface uses a very deep green tint (#121A12) rather than pure black to stay true to brand."
+  ],
+  "haptics": {
+    "primary_button_press": "impactLight",
+    "sos_trigger_start": "impactHeavy",
+    "sos_trigger_success": "notificationSuccess",
+    "bottom_sheet_snap": "selection",
+    "tab_change": "selection",
+    "alert_received": "notificationWarning",
+    "check_in_sent": "notificationSuccess"
+  }
+}

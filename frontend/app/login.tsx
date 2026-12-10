@@ -1,0 +1,52 @@
+import React, { useState } from "react";
+import { View } from "react-native";
+import { useRouter } from "expo-router";
+
+import { ApiError } from "@/src/api";
+import { useAuth } from "@/src/auth";
+import { useI18n } from "@/src/i18n";
+import { useTheme } from "@/src/theme";
+import { Btn, Field, Icon, Screen, T } from "@/src/ui";
+
+export default function Login() {
+  const { signIn } = useAuth();
+  const { t, lang, setLang } = useI18n();
+  const { colors } = useTheme();
+  const router = useRouter();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    setError("");
+    setBusy(true);
+    try {
+      await signIn(email.trim(), password);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : t("no_connection"));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Screen testID="login-screen">
+      <View style={{ alignItems: "center", gap: 8, paddingTop: 24 }}>
+        <Icon name="shield-check" size={64} color={colors.brandPrimary} />
+        <T v="title" center>
+          {t("login_title")}
+        </T>
+      </View>
+      <Field testID="login-email-input" label={t("email")} value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="email" />
+      <Field testID="login-password-input" label={t("password")} value={password} onChangeText={setPassword} secureTextEntry onSubmitEditing={submit} />
+      {error ? (
+        <T testID="login-error" color={colors.error}>
+          {error}
+        </T>
+      ) : null}
+      <Btn testID="login-submit-button" title={t("login")} loading={busy} disabled={!email || !password} onPress={submit} />
+      <Btn testID="login-register-link" kind="ghost" title={t("create_account")} onPress={() => router.replace("/register")} />
+      <Btn testID="login-language-button" kind="ghost" icon="translate" title={lang === "en" ? "اردو" : "English"} onPress={() => setLang(lang === "en" ? "ur" : "en")} />
+    </Screen>
+  );
+}

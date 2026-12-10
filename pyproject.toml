@@ -1,0 +1,23 @@
+[project]
+name = "arfa-safety"
+version = "1.0.0"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi==0.166.0",
+  "uvicorn==0.56.0",
+  "python-dotenv==1.2.4",
+  "motor==3.7.1",
+  "pymongo==4.20.2",
+  "pydantic[email]==2.14.4",
+  "pwdlib[argon2]==0.4.2",
+  "PyJWT==2.15.1",
+  "httpx==0.29.0",
+  "requests==2.34.2",
+  "python-multipart==0.0.34",
+]
+
+[tool.vercel]
+entrypoint = "backend.server:app"
+
+[tool.vercel.scripts]
+build = "sh scripts/vercel-build.sh"
