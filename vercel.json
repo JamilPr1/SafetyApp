@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
-    { "source": "/((?!api/|health).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|health|_expo/|assets/)(?!.*\\.).*)", "destination": "/index.html" }
   ],
   "crons": [
     {
