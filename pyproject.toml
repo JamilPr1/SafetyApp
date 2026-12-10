@@ -20,4 +20,4 @@ dependencies = [
 entrypoint = "backend.server:app"
 
 [tool.vercel.scripts]
-build = "sh scripts/vercel-build.sh"
+build = "cd frontend && node -v && corepack enable && corepack prepare yarn@1.22.22 --activate && yarn install --frozen-lockfile && yarn expo export --platform web"
