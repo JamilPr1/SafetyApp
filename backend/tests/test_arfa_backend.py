@@ -80,6 +80,13 @@ class TestAuth:
         r = requests.get(f"{API}/auth/me", timeout=10)
         assert r.status_code == 401
 
+    def test_forgot_hides_whether_the_email_exists(self):
+        missing = requests.post(f"{API}/auth/forgot", json={"email": _unique("none")}, timeout=30)
+        assert missing.status_code == 200
+        assert missing.json() == {"ok": True}
+        bad = requests.post(f"{API}/auth/reset", json={"email": _unique("none"), "code": "000000", "password": "Passw0rd!"}, timeout=30)
+        assert bad.status_code == 400
+
     def test_lockout_after_5_wrong(self):
         r, email, pw = register("parent")
         assert r.status_code == 201

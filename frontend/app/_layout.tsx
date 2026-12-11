@@ -76,6 +76,7 @@ function Nav() {
       <Stack.Protected guard={!user}>
         <Stack.Screen name="welcome" />
         <Stack.Screen name="login" />
+        <Stack.Screen name="forgot" />
         <Stack.Screen name="child-login" />
         <Stack.Screen name="register" />
       </Stack.Protected>

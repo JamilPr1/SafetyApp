@@ -19,6 +19,7 @@ export type User = {
   emergency_contacts: Contact[];
   medical: { blood_type: string; allergies: string; conditions: string };
   share_location: boolean;
+  location_requested?: boolean;
   tracking_paused?: boolean;
   checkin_interval_min: number;
   last_checkin_at?: string | null;

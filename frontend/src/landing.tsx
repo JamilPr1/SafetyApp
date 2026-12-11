@@ -5,8 +5,9 @@ import QRCode from "react-native-qrcode-svg";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 
+import { APK_REMOTE, downloadApk } from "@/src/apk";
 import { useI18n } from "@/src/i18n";
-import { ANDROID_STORE_URL, IOS_STORE_URL } from "@/src/stores";
+import { IOS_STORE_URL } from "@/src/stores";
 import { useTheme } from "@/src/theme";
 import { Btn, Icon, T } from "@/src/ui";
 
@@ -33,10 +34,10 @@ const OFFERS = [
   { photo: offerMonitor, title: "land_pro_title", body: "land_pro_body" },
 ] as const;
 
-function StoreCard({ title, url, testID }: { title: string; url: string; testID: string }) {
+function StoreCard({ title, url, testID, onPress }: { title: string; url: string; testID: string; onPress?: () => void }) {
   const { t } = useI18n();
   const { colors } = useTheme();
-  const open = () => Linking.openURL(url).catch(() => {});
+  const open = () => (onPress ? onPress() : Linking.openURL(url).catch(() => {}));
   return (
     <View style={{ flexGrow: 1, flexBasis: 220, alignItems: "center", gap: 12, backgroundColor: colors.surfaceSecondary, borderRadius: 24, padding: 20 }}>
       <T bold>{title}</T>
@@ -79,6 +80,7 @@ export function Landing() {
             <Btn kind="ghost" title={t("land_nav_get")} onPress={() => jump("download")} />
           </View>
         ) : null}
+        <Btn testID="landing-header-login" kind="ghost" title={t("land_login")} onPress={() => router.push("/login")} />
         <Btn testID="landing-lang-en" title="English" kind={lang === "en" ? "primary" : "ghost"} onPress={() => setLang("en")} />
         <Btn testID="landing-lang-ur" title="اردو" kind={lang === "ur" ? "primary" : "ghost"} onPress={() => setLang("ur")} />
       </View>
@@ -94,8 +96,9 @@ export function Landing() {
                 {t("land_hero_body")}
               </T>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-                <Btn testID="landing-open-button" title={t("land_open")} onPress={() => router.push("/welcome")} />
-                <Btn testID="landing-download-jump" kind="secondary" icon="download" title={t("land_download")} onPress={() => jump("download")} />
+                <Btn testID="landing-login-button" title={t("land_login")} onPress={() => router.push("/login")} />
+                <Btn testID="landing-download-jump" kind="secondary" icon="download" title={t("land_download")} onPress={() => void downloadApk()} />
+                <Btn testID="landing-open-button" kind="ghost" title={t("land_open")} onPress={() => router.push("/welcome")} />
               </View>
             </View>
             <View style={{ flex: wide ? 1 : undefined, width: wide ? undefined : "100%", minWidth: wide ? 300 : undefined, height: wide ? 480 : 280, borderRadius: 28, overflow: "hidden" }}>
@@ -157,10 +160,11 @@ export function Landing() {
             <T style={{ fontSize: lang === "ur" ? 26 : 34, fontWeight: "700", lineHeight: lang === "ur" ? 48 : 40 }}>{t("land_choice_title")}</T>
             <T color={colors.muted}>{t("land_choice_body")}</T>
             <View style={{ flexDirection: wide ? "row" : "column", gap: 16 }}>
-              <StoreCard testID="landing-android" title={t("land_android")} url={ANDROID_STORE_URL} />
+              <StoreCard testID="landing-android" title={t("land_android")} url={APK_REMOTE} onPress={() => void downloadApk()} />
               <StoreCard testID="landing-ios" title={t("land_ios")} url={IOS_STORE_URL} />
             </View>
-            <Btn testID="landing-open-footer" title={t("land_open")} onPress={() => router.push("/welcome")} />
+            <Btn testID="landing-login-footer" title={t("land_login")} onPress={() => router.push("/login")} />
+            <Btn testID="landing-open-footer" kind="secondary" title={t("land_open")} onPress={() => router.push("/welcome")} />
             <T v="small" color={colors.muted}>
               {t("land_fine")}
             </T>

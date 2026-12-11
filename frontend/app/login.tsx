@@ -62,6 +62,7 @@ export default function Login() {
         </T>
       ) : null}
       {managed ? null : <Btn testID="login-submit-button" title={t("login")} loading={busy} disabled={!email || !password} onPress={submit} />}
+      {managed ? null : <Btn testID="login-forgot-button" kind="ghost" title={t("forgot_password")} onPress={() => router.push("/forgot")} />}
       {managed ? null : <Btn testID="login-register-link" kind="ghost" title={t("create_account")} onPress={() => router.replace("/register")} />}
       {managed ? null : <Btn testID="login-child-link" kind="ghost" title={t("child_login_link")} onPress={() => router.push("/child-login")} />}
       <Btn testID="login-language-button" kind="ghost" icon="translate" title={lang === "en" ? "اردو" : "English"} onPress={() => setLang(lang === "en" ? "ur" : "en")} />

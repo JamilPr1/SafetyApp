@@ -46,6 +46,46 @@ function hoursOf(schedule: any) {
   return `${schedule.morning_start}–${schedule.morning_end}, ${schedule.afternoon_start}–${schedule.afternoon_end}`;
 }
 
+function ShareCard() {
+  const { t } = useI18n();
+  const { colors } = useTheme();
+  const { user, setUser } = useAuth();
+  const fail = useFail();
+  const askLocation = useLocationAccess();
+  if (!user || user.role === "child") return null;
+  const toggleShare = async (on: boolean) => {
+    if (on && !(await askLocation())) return;
+    try {
+      setUser(await api("/me", { method: "PUT", body: { share_location: on } }));
+    } catch (e) {
+      fail(e);
+    }
+  };
+  return (
+    <Card testID="share-location-card">
+      {user.location_requested && !user.share_location ? (
+        <>
+          <T bold>{t("location_ask_title")}</T>
+          <T v="small" color={colors.muted}>{t("location_ask_body")}</T>
+        </>
+      ) : null}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48 }}>
+        <View style={{ flex: 1 }}>
+          <T bold>{t("share_my_location")}</T>
+          <T v="small" color={colors.muted}>{t("share_family_hint")}</T>
+        </View>
+        <Switch testID="family-share-switch" value={!!user.share_location} onValueChange={toggleShare} trackColor={{ true: colors.brandPrimary, false: colors.borderStrong }} />
+      </View>
+    </Card>
+  );
+}
+
+function memberPins(members: any[] | undefined): Marker[] {
+  return (members ?? [])
+    .filter((m) => m.location)
+    .map((m) => ({ id: `member-${m.id}`, lat: m.location.lat, lng: m.location.lng, label: m.name, emoji: "🧍", hot: true, fit: true }));
+}
+
 function VanMap() {
   const { t } = useI18n();
   const { colors } = useTheme();
@@ -54,6 +94,7 @@ function VanMap() {
   const fail = useFail();
   const askLocation = useLocationAccess();
   const { data, isLoading } = useVans();
+  const family = useFamily();
   const { user } = useAuth();
   const kids = useQuery({ queryKey: ["children"], queryFn: () => apiCached<{ children: any[] }>("/children"), enabled: user?.role === "parent" });
   const [picked, setPicked] = useState<string | null>(null);
@@ -71,8 +112,9 @@ function VanMap() {
       if (!c.last_location) continue;
       m.push({ id: `child-${c.id}`, lat: c.last_location.lat, lng: c.last_location.lng, label: c.tracking_paused ? `${c.name} · ${t("child_paused_short")}` : c.name, emoji: "🧒", hot: !!c.track_device && !c.tracking_paused, fit: true });
     }
+    m.push(...memberPins(family.data?.family?.members));
     return m;
-  }, [van, t, kids.data]);
+  }, [van, t, kids.data, family.data]);
   const circles = useMemo(() => (van?.stops ?? []).map((s: any) => ({ lat: s.lat, lng: s.lng, radius: s.radius })), [van]);
 
   if (isLoading) return <ActivityIndicator style={{ flex: 1 }} size="large" color={colors.brandPrimary} />;
@@ -98,6 +140,7 @@ function VanMap() {
     <>
       <MapView testID="van-map" markers={markers} circles={circles} center={KARACHI} />
       <ScrollView style={{ maxHeight: "48%", flexGrow: 0 }} contentContainerStyle={{ padding: 16, gap: 12 }}>
+        <ShareCard />
         {vans.length > 1 ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
             {vans.map((v) => (
@@ -295,6 +338,7 @@ function ParentHome() {
   ];
   const next = steps.find((s) => !s.done);
   const located = kids.filter((c) => c.last_location);
+  const people = family.data?.family?.members ?? [];
 
   if (vans.isLoading || family.isLoading || children.isLoading) return <ActivityIndicator style={{ flex: 1 }} size="large" color={colors.brandPrimary} />;
   if (hasVan) {
@@ -310,7 +354,11 @@ function ParentHome() {
     );
   }
 
-  const markers: Marker[] = located.map((c) => ({ id: c.id, lat: c.last_location.lat, lng: c.last_location.lng, label: c.tracking_paused ? `${c.name} · ${t("child_paused_short")}` : c.name, emoji: "🧒", hot: !!c.track_device && !c.tracking_paused, fit: true }));
+  const markers: Marker[] = [
+    ...located.map((c) => ({ id: c.id, lat: c.last_location.lat, lng: c.last_location.lng, label: c.tracking_paused ? `${c.name} · ${t("child_paused_short")}` : c.name, emoji: "🧒", hot: !!c.track_device && !c.tracking_paused, fit: true })),
+    ...memberPins(people),
+  ];
+  const focus = markers[0];
 
   return (
     <ScrollView contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 32 }}>
@@ -318,9 +366,10 @@ function ParentHome() {
         <T v="h">{t("hello_name", { name: first })}</T>
         <T color={colors.muted}>{t("home_intro")}</T>
       </Card>
-      {located.length ? (
+      <ShareCard />
+      {focus ? (
         <View style={{ height: 240, borderRadius: 16, overflow: "hidden" }}>
-          <MapView testID="family-map" markers={markers} center={{ lat: located[0].last_location.lat, lng: located[0].last_location.lng, zoom: 14 }} />
+          <MapView testID="family-map" markers={markers} center={{ lat: focus.lat, lng: focus.lng, zoom: 14 }} />
         </View>
       ) : null}
       <Card testID="setup-card">
@@ -342,6 +391,12 @@ function ParentHome() {
         <Card>
           <T bold>{family.data.family.name}</T>
           <T v="small" color={colors.muted}>{t("members_count", { n: family.data.family.members.length })}</T>
+          <T v="small" color={colors.muted}>{t("family_track_note")}</T>
+          {people.map((m: any) => (
+            <T key={m.id} v="small" testID={`home-member-${m.id}`}>
+              {m.name} · {m.location ? t("last_seen", { time: fmtTime(m.location.ts) }) : m.sharing ? t("location_waiting") : m.requested ? t("location_requested_note") : t("location_off")}
+            </T>
+          ))}
           <Btn testID="home-family-button" kind="secondary" title={t("my_family")} onPress={() => router.push("/family")} />
         </Card>
       ) : null}

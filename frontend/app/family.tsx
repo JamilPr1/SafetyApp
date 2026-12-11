@@ -8,7 +8,7 @@ import { useAuth } from "@/src/auth";
 import { useFail, useFamily } from "@/src/hooks";
 import { useI18n } from "@/src/i18n";
 import { useTheme } from "@/src/theme";
-import { Btn, Card, Field, Row, Screen, T, useDialog } from "@/src/ui";
+import { Btn, Card, Field, fmtTime, Row, Screen, T, useDialog } from "@/src/ui";
 
 export default function Family() {
   const { user } = useAuth();
@@ -71,6 +71,12 @@ export default function Family() {
     run("leave", "/family/leave", "POST");
   };
   const roleOf = (m: any) => t(m.is_owner ? "family_role_owner" : m.is_admin ? "family_role_admin" : "family_role_member");
+  const placeOf = (m: any) => {
+    if (m.location) return t("last_seen", { time: fmtTime(m.location.ts) });
+    if (m.sharing) return t("location_waiting");
+    if (m.requested) return t("location_requested_note");
+    return t("location_off");
+  };
 
   return (
     <Screen testID="family-screen" title={family.name} back>
@@ -89,10 +95,14 @@ export default function Family() {
       ) : null}
       <Card>
         <T v="sub">{t("members_count", { n: family.members.length })}</T>
+        <T v="small" color={colors.muted}>{t("family_track_note")}</T>
         {family.is_owner && family.members.some((m: any) => !m.is_admin) ? <T v="small" color={colors.muted}>{t("make_admin_hint")}</T> : null}
         {family.members.map((m: any) => (
           <View key={m.id} style={{ gap: 8 }}>
-            <Row testID={`family-member-${m.id}`} icon="account-circle" title={m.name} subtitle={roleOf(m)} />
+            <Row testID={`family-member-${m.id}`} icon="account-circle" title={m.name} subtitle={`${roleOf(m)} · ${placeOf(m)}`} />
+            {family.is_admin && m.id !== user?.id && !m.sharing ? (
+              <Btn testID={`family-locate-${m.id}`} kind="secondary" title={t("request_location")} loading={busy === `loc${m.id}`} onPress={() => run(`loc${m.id}`, `/family/members/${m.id}/location`, "POST")} />
+            ) : null}
             {family.is_owner && !m.is_owner ? (
               <Btn
                 testID={`family-admin-${m.id}`}

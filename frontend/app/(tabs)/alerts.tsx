@@ -26,6 +26,7 @@ const ICONS: Record<string, IconName> = {
   home_arrived: "home",
   phone_closed: "cellphone-off",
   member_joined: "account-plus",
+  location_requested: "map-marker-radius",
 };
 const URGENT = ["sos", "lost", "checkin_missed"];
 

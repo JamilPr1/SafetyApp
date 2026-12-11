@@ -1,5 +1,6 @@
 """Arfa Safety App API: auth, school-van tracking, pilgrim groups, alerts, SOS, files, push."""
 import asyncio
+import hashlib
 import logging
 import math
 import os
@@ -190,6 +191,7 @@ def pub(u: dict) -> dict:
         "emergency_contacts": u.get("emergency_contacts", []),
         "medical": u.get("medical", {"blood_type": "", "allergies": "", "conditions": ""}),
         "share_location": u.get("share_location", False),
+        "location_requested": bool(u.get("location_requested_at")),
         "tracking_paused": bool(u.get("tracking_paused_at")),
         "checkin_interval_min": u.get("checkin_interval_min", 0),
         "last_checkin_at": u.get("last_checkin_at"),
@@ -269,6 +271,53 @@ async def login(form: Annotated[OAuth2PasswordRequestForm, Depends()]):
         raise HTTPException(401, "Incorrect email or password")
     await db.login_attempts.update_one({"email": email}, {"$set": {"count": 0, "until": None}}, upsert=True)
     return {"access_token": make_token(user), "token_type": "bearer", "user": pub(user)}
+
+
+class ForgotIn(BaseModel):
+    email: EmailStr
+
+
+class ResetIn(BaseModel):
+    email: EmailStr
+    code: str = Field(min_length=6, max_length=6)
+    password: str = Field(min_length=8, max_length=128)
+
+
+def _reset_hash(code: str) -> str:
+    return hashlib.sha256(code.encode()).hexdigest()
+
+
+@router.post("/auth/forgot")
+async def forgot_password(body: ForgotIn):
+    """Always answers the same way. A code is stored only for a real account, and sent to that account's phone when a gateway exists."""
+    email = str(body.email).strip().lower()
+    user = await db.users.find_one({"email": email}, {"_id": 0, "id": 1, "role": 1, "phone": 1})
+    if user and user.get("role") != "child":
+        recent = await db.password_resets.find_one({"email": email}, {"_id": 0, "sent_at": 1})
+        if not recent or recent.get("sent_at", now()) < now() - timedelta(minutes=1):
+            code = f"{secrets.randbelow(1000000):06d}"
+            await db.password_resets.delete_many({"email": email})
+            await db.password_resets.insert_one({
+                "email": email, "code_hash": _reset_hash(code), "until": now() + timedelta(minutes=20), "sent_at": now(),
+            })
+            if user.get("phone"):
+                await notify_channels([user["id"]], f"Password reset code {code}. It expires in 20 minutes.")
+    return {"ok": True}
+
+
+@router.post("/auth/reset")
+async def reset_password(body: ResetIn):
+    email = str(body.email).strip().lower()
+    row = await db.password_resets.find_one({"email": email}, {"_id": 0})
+    if not row or row.get("until", now()) < now() or row.get("code_hash") != _reset_hash(body.code.strip()):
+        raise HTTPException(400, "That code is not valid or it has expired")
+    user = await db.users.find_one({"email": email}, {"_id": 0})
+    if not user or user.get("role") == "child":
+        raise HTTPException(400, "That code is not valid or it has expired")
+    await db.users.update_one({"id": user["id"]}, {"$set": {"password_hash": password_hash.hash(body.password)}})
+    await db.password_resets.delete_many({"email": email})
+    await db.login_attempts.update_one({"email": email}, {"$set": {"count": 0, "until": None}}, upsert=True)
+    return {"ok": True}
 
 
 class ChildAuth(BaseModel):
@@ -423,7 +472,9 @@ async def update_me(body: ProfileIn, user: User):
     unset: dict = {}
     if body.share_location is not None:
         upd["share_location"] = body.share_location
-        if not body.share_location:
+        if body.share_location:
+            unset["location_requested_at"] = ""
+        else:
             unset["last_location"] = ""
     if body.checkin_interval_min is not None:
         upd.update(checkin_interval_min=body.checkin_interval_min, last_checkin_at=now(), missed_alerted=False)
@@ -521,6 +572,7 @@ PUSH_TEXT = {
     "tracking_stopped": ("Driver closed the app", "{van} stopped sharing. This alert has the last location."),
     "phone_closed": ("Phone closed", "{name} closed the app. This alert has the last location."),
     "member_joined": ("Family member joined", "{name} joined your family. Make them an admin if they should change settings."),
+    "location_requested": ("Location request", "{name} asked you to share your location. Open the app and turn sharing on."),
     "school_arrived": ("Van reached school", "{van} arrived at school. Sharing for this run is off."),
     "home_arrived": ("Van reached home", "{van} arrived home. Sharing for this run is off."),
     "checkin_ok": ("I'm OK", "{name} checked in: I'm OK."),
@@ -544,7 +596,7 @@ async def emit(kind: str, actor_id: str, recipients: set, params: dict, loc: dic
                                      "action_url": "/alerts"}, idempotency_key=alert["id"])
         except Exception as exc:  # noqa: BLE001
             logger.warning("Push failed (non-blocking): %s", exc)
-        if kind in {"sos", "lost", "trip_started", "child_boarded", "child_dropped", "schedule_proposed", "schedule_start", "tracking_stopped", "school_arrived", "home_arrived", "phone_closed", "member_joined"}:
+        if kind in {"sos", "lost", "trip_started", "child_boarded", "child_dropped", "schedule_proposed", "schedule_start", "tracking_stopped", "school_arrived", "home_arrived", "phone_closed", "member_joined", "location_requested"}:
             try:
                 await notify_channels(others, f"{title}. {msg.format(**filled)}")
             except Exception as exc:  # noqa: BLE001
@@ -1217,14 +1269,30 @@ class AdminIn(BaseModel):
     admin: bool
 
 
+def _shared_place(m: dict) -> dict | None:
+    loc = m.get("last_location") or {}
+    if not m.get("share_location") or loc.get("lat") is None or loc.get("lng") is None:
+        return None
+    ts = loc.get("ts")
+    return {"lat": loc.get("lat"), "lng": loc.get("lng"), "ts": ts.isoformat() if hasattr(ts, "isoformat") else ts}
+
+
 async def family_view(fam: dict, user: dict) -> dict:
-    members = await db.users.find({"id": {"$in": fam["member_ids"]}}, {"_id": 0, "id": 1, "name": 1, "phone": 1, "role": 1}).to_list(50)
+    members = await db.users.find(
+        {"id": {"$in": fam["member_ids"]}},
+        {"_id": 0, "id": 1, "name": 1, "phone": 1, "role": 1, "share_location": 1, "last_location": 1, "location_requested_at": 1},
+    ).to_list(50)
     admin = user["id"] in fam.get("admin_ids", [])
     out = []
     for m in members:
         if m.get("role") == "child":
             continue
-        item = {"id": m["id"], "name": m["name"], "is_owner": m["id"] == fam["owner_id"], "is_admin": m["id"] in fam.get("admin_ids", [])}
+        item = {
+            "id": m["id"], "name": m["name"], "is_owner": m["id"] == fam["owner_id"],
+            "is_admin": m["id"] in fam.get("admin_ids", []),
+            "sharing": bool(m.get("share_location")), "requested": bool(m.get("location_requested_at")),
+            "location": _shared_place(m),
+        }
         if admin:
             item["phone"] = m.get("phone") or ""
         out.append(item)
@@ -1281,6 +1349,20 @@ async def join_family(body: CodeIn, user: User):
     fam = await db.families.find_one({"id": fam["id"]}, {"_id": 0})
     await emit("member_joined", user["id"], {fam["owner_id"]}, {"name": user["name"]})
     return {"family": await family_view(fam, user)}
+
+
+@router.post("/family/members/{member_id}/location")
+async def request_member_location(member_id: str, user: User):
+    """Ask an adult in the family to turn sharing on. This does not turn their phone on for them."""
+    fam = await require_family(user, admin=True)
+    if member_id == user["id"] or member_id not in fam.get("member_ids", []):
+        raise HTTPException(404, "That person is not in this family")
+    target = await db.users.find_one({"id": member_id}, {"_id": 0, "id": 1, "role": 1})
+    if not target or target.get("role") == "child":
+        raise HTTPException(404, "That person is not in this family")
+    await db.users.update_one({"id": member_id}, {"$set": {"location_requested_at": now()}})
+    await emit("location_requested", user["id"], {member_id, user["id"]}, {"name": user["name"]})
+    return {"family": await family_view(await require_family(user), user)}
 
 
 @router.post("/family/leave")
