@@ -3,7 +3,7 @@ import { Linking, Platform } from "react-native";
 /** The installed build. A same-origin copy is used when the site hosts the file, so the saved name is this. */
 export const APK_NAME = "Arfa Safety App.apk";
 export const APK_REMOTE =
-  "https://expo.dev/artifacts/eas/qT2hXckZedhR2csMc0GaNpUOzqFFsbM17RKZTx1Jc1s.apk";
+  "https://expo.dev/artifacts/eas/VoiZho_Misx-Wa84bfSoSffZxHg58sxR73gqF0yXMmU.apk";
 
 function saveBlob(blob: Blob) {
   const url = URL.createObjectURL(blob);
