@@ -86,7 +86,7 @@ export function Landing() {
       return () => {
         document.getElementById(id)?.remove();
         document
-          .querySelectorAll(".google-auto-placed, ins.adsbygoogle, iframe[id^='google_ads_iframe'], iframe[id^='aswift_'], iframe[src*='doubleclick.net'], iframe[src*='googlesyndication.com']")
+          .querySelectorAll(".google-auto-placed, ins.adsbygoogle, iframe[id^='google_ads_iframe'], iframe[id^='aswift_'], iframe[src*='doubleclick.net'], iframe[src*='googlesyndication.com'], iframe[src*='recaptcha']")
           .forEach((node) => node.remove());
       };
     }, []),
