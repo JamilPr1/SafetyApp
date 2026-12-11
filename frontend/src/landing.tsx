@@ -5,6 +5,16 @@ import QRCode from "react-native-qrcode-svg";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 
+/** Strip auto-placed ad frames when someone leaves the public homepage. The AdSense script stays in the HTML head so Google can verify the site. */
+function clearPlacedAds() {
+  if (typeof document === "undefined") return;
+  document
+    .querySelectorAll(
+      ".google-auto-placed, ins.adsbygoogle, iframe[id^='google_ads_iframe'], iframe[id^='aswift_'], iframe[src*='doubleclick.net'], iframe[src*='googlesyndication.com'], iframe[src*='recaptcha']",
+    )
+    .forEach((node) => node.remove());
+}
+
 import { APK_REMOTE, downloadApk } from "@/src/apk";
 import { useI18n } from "@/src/i18n";
 import { useTheme } from "@/src/theme";
@@ -72,23 +82,8 @@ export function Landing() {
   const scroll = useRef<ScrollView>(null);
   useFocusEffect(
     useCallback(() => {
-      if (Platform.OS !== "web" || typeof document === "undefined") return;
-      const id = "adsbygoogle-js";
-      if (!document.getElementById(id)) {
-        const script = document.createElement("script");
-        script.id = id;
-        script.async = true;
-        script.dataset.arfaAds = "landing";
-        script.src = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6342089266816059";
-        script.crossOrigin = "anonymous";
-        document.head.appendChild(script);
-      }
-      return () => {
-        document.getElementById(id)?.remove();
-        document
-          .querySelectorAll(".google-auto-placed, ins.adsbygoogle, iframe[id^='google_ads_iframe'], iframe[id^='aswift_'], iframe[src*='doubleclick.net'], iframe[src*='googlesyndication.com'], iframe[src*='recaptcha']")
-          .forEach((node) => node.remove());
-      };
+      if (Platform.OS !== "web") return;
+      return () => clearPlacedAds();
     }, []),
   );
   const spots = useRef({ stories: 0, offer: 0, download: 0 });

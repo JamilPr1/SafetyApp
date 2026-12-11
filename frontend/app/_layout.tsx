@@ -1,6 +1,6 @@
 import React, { useEffect } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { Stack, useRouter } from "expo-router";
+import { Stack, usePathname, useRouter } from "expo-router";
 import { useFonts } from "expo-font";
 import * as Linking from "expo-linking";
 import * as Notifications from "expo-notifications";
@@ -57,11 +57,30 @@ function usePushHandlers() {
   }, [router, dialog, t]);
 }
 
+function useClearAdsOffHome() {
+  const pathname = usePathname();
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof document === "undefined") return;
+    if (pathname === "/" || pathname === "/index") return;
+    const clear = () => {
+      document
+        .querySelectorAll(
+          ".google-auto-placed, ins.adsbygoogle, iframe[id^='google_ads_iframe'], iframe[id^='aswift_'], iframe[src*='doubleclick.net'], iframe[src*='googlesyndication.com']",
+        )
+        .forEach((node) => node.remove());
+    };
+    clear();
+    const timer = window.setInterval(clear, 1000);
+    return () => window.clearInterval(timer);
+  }, [pathname]);
+}
+
 function Nav() {
   const { user, loading } = useAuth();
   const { ready } = useI18n();
   const { colors } = useTheme();
   usePushHandlers();
+  useClearAdsOffHome();
   if (loading || !ready) {
     return (
       <View style={[styles.root, styles.center, { backgroundColor: colors.surface }]}>
