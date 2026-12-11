@@ -1,9 +1,9 @@
-import React, { useEffect, useRef } from "react";
+import React, { useCallback, useRef } from "react";
 import { Linking, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { Image } from "expo-image";
 import QRCode from "react-native-qrcode-svg";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 
 import { APK_REMOTE, downloadApk } from "@/src/apk";
 import { useI18n } from "@/src/i18n";
@@ -70,22 +70,27 @@ export function Landing() {
   const wide = width >= 960;
   const showNav = width >= 1100;
   const scroll = useRef<ScrollView>(null);
-  useEffect(() => {
-    if (Platform.OS !== "web" || typeof document === "undefined") return;
-    const id = "adsbygoogle-js";
-    if (!document.getElementById(id)) {
-      const script = document.createElement("script");
-      script.id = id;
-      script.async = true;
-      script.src = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6342089266816059";
-      script.crossOrigin = "anonymous";
-      document.head.appendChild(script);
-    }
-    return () => {
-      document.getElementById(id)?.remove();
-      document.querySelectorAll(".google-auto-placed, ins.adsbygoogle, iframe[id^='google_ads_iframe'], iframe[id^='aswift_']").forEach((node) => node.remove());
-    };
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== "web" || typeof document === "undefined") return;
+      const id = "adsbygoogle-js";
+      if (!document.getElementById(id)) {
+        const script = document.createElement("script");
+        script.id = id;
+        script.async = true;
+        script.dataset.arfaAds = "landing";
+        script.src = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6342089266816059";
+        script.crossOrigin = "anonymous";
+        document.head.appendChild(script);
+      }
+      return () => {
+        document.getElementById(id)?.remove();
+        document
+          .querySelectorAll(".google-auto-placed, ins.adsbygoogle, iframe[id^='google_ads_iframe'], iframe[id^='aswift_'], iframe[src*='doubleclick.net'], iframe[src*='googlesyndication.com']")
+          .forEach((node) => node.remove());
+      };
+    }, []),
+  );
   const spots = useRef({ stories: 0, offer: 0, download: 0 });
   const pad = width < 380 ? 16 : 28;
   const headline = lang === "ur" ? 30 : wide ? 52 : 36;
