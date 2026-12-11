@@ -73,13 +73,18 @@ export function Landing() {
   useEffect(() => {
     if (Platform.OS !== "web" || typeof document === "undefined") return;
     const id = "adsbygoogle-js";
-    if (document.getElementById(id)) return;
-    const script = document.createElement("script");
-    script.id = id;
-    script.async = true;
-    script.src = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6342089266816059";
-    script.crossOrigin = "anonymous";
-    document.head.appendChild(script);
+    if (!document.getElementById(id)) {
+      const script = document.createElement("script");
+      script.id = id;
+      script.async = true;
+      script.src = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6342089266816059";
+      script.crossOrigin = "anonymous";
+      document.head.appendChild(script);
+    }
+    return () => {
+      document.getElementById(id)?.remove();
+      document.querySelectorAll(".google-auto-placed, ins.adsbygoogle, iframe[id^='google_ads_iframe'], iframe[id^='aswift_']").forEach((node) => node.remove());
+    };
   }, []);
   const spots = useRef({ stories: 0, offer: 0, download: 0 });
   const pad = width < 380 ? 16 : 28;

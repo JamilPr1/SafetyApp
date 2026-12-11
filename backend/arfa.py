@@ -327,7 +327,7 @@ async def send_mail(to: str, subject: str, text: str) -> bool:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 resp = await client.post(
                     "https://api.resend.com/emails",
-                    headers={"Authorization": f"Bearer {api_key}"},
+                    headers={"Authorization": f"Bearer {api_key}", "User-Agent": "arfa-safety"},
                     json={"from": sender, "to": [to], "subject": subject, "text": text},
                 )
             if resp.status_code >= 400:
