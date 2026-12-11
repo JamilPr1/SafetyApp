@@ -7,7 +7,6 @@ import { useRouter } from "expo-router";
 
 import { APK_REMOTE, downloadApk } from "@/src/apk";
 import { useI18n } from "@/src/i18n";
-import { IOS_STORE_URL } from "@/src/stores";
 import { useTheme } from "@/src/theme";
 import { Btn, Icon, T } from "@/src/ui";
 
@@ -34,10 +33,21 @@ const OFFERS = [
   { photo: offerMonitor, title: "land_pro_title", body: "land_pro_body" },
 ] as const;
 
-function StoreCard({ title, url, testID, onPress }: { title: string; url: string; testID: string; onPress?: () => void }) {
+function StoreCard({ title, url, testID, onPress, soon }: { title: string; url?: string; testID: string; onPress?: () => void; soon?: boolean }) {
   const { t } = useI18n();
   const { colors } = useTheme();
-  const open = () => (onPress ? onPress() : Linking.openURL(url).catch(() => {}));
+  if (soon) {
+    return (
+      <View style={{ flexGrow: 1, flexBasis: 220, alignItems: "center", gap: 12, backgroundColor: colors.surfaceSecondary, borderRadius: 24, padding: 20 }}>
+        <T bold>{title}</T>
+        <T v="small" color={colors.muted} center>
+          {t("land_ios_soon_body")}
+        </T>
+        <Btn testID={`${testID}-button`} kind="secondary" title={t("land_ios_soon")} disabled />
+      </View>
+    );
+  }
+  const open = () => (onPress ? onPress() : url ? Linking.openURL(url).catch(() => {}) : undefined);
   return (
     <View style={{ flexGrow: 1, flexBasis: 220, alignItems: "center", gap: 12, backgroundColor: colors.surfaceSecondary, borderRadius: 24, padding: 20 }}>
       <T bold>{title}</T>
@@ -161,7 +171,7 @@ export function Landing() {
             <T color={colors.muted}>{t("land_choice_body")}</T>
             <View style={{ flexDirection: wide ? "row" : "column", gap: 16 }}>
               <StoreCard testID="landing-android" title={t("land_android")} url={APK_REMOTE} onPress={() => void downloadApk()} />
-              <StoreCard testID="landing-ios" title={t("land_ios")} url={IOS_STORE_URL} />
+              <StoreCard testID="landing-ios" title={t("land_ios")} soon />
             </View>
             <Btn testID="landing-login-footer" title={t("land_login")} onPress={() => router.push("/login")} />
             <Btn testID="landing-open-footer" kind="secondary" title={t("land_open")} onPress={() => router.push("/welcome")} />
