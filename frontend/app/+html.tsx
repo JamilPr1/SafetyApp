@@ -17,11 +17,6 @@ export default function Root({ children }: PropsWithChildren) {
           If you want to enable scrolling, remove `ScrollViewStyleReset` and
           set `overflow: auto` on the body style below.
         */}
-        <script
-          async
-          src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6342089266816059"
-          crossOrigin="anonymous"
-        />
         <ScrollViewStyleReset />
         <style
           dangerouslySetInnerHTML={{

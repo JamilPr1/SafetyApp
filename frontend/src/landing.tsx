@@ -1,5 +1,5 @@
-import React, { useRef } from "react";
-import { Linking, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import React, { useEffect, useRef } from "react";
+import { Linking, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { Image } from "expo-image";
 import QRCode from "react-native-qrcode-svg";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -70,6 +70,17 @@ export function Landing() {
   const wide = width >= 960;
   const showNav = width >= 1100;
   const scroll = useRef<ScrollView>(null);
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof document === "undefined") return;
+    const id = "adsbygoogle-js";
+    if (document.getElementById(id)) return;
+    const script = document.createElement("script");
+    script.id = id;
+    script.async = true;
+    script.src = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6342089266816059";
+    script.crossOrigin = "anonymous";
+    document.head.appendChild(script);
+  }, []);
   const spots = useRef({ stories: 0, offer: 0, download: 0 });
   const pad = width < 380 ? 16 : 28;
   const headline = lang === "ur" ? 30 : wide ? 52 : 36;

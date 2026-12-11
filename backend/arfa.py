@@ -287,8 +287,18 @@ def _reset_hash(code: str) -> str:
     return hashlib.sha256(code.encode()).hexdigest()
 
 
+def mail_from() -> str:
+    explicit = os.environ.get("EMAIL_FROM", "").strip()
+    if explicit:
+        return explicit
+    domain = os.environ.get("RESEND_EMAIL_DOMAIN", "").strip()
+    if domain:
+        return f"Arfa Safety <noreply@{domain}>"
+    return ""
+
+
 def mail_configured() -> bool:
-    if os.environ.get("RESEND_API_KEY", "").strip() and os.environ.get("EMAIL_FROM", "").strip():
+    if os.environ.get("RESEND_API_KEY", "").strip() and mail_from():
         return True
     return bool(os.environ.get("SMTP_HOST", "").strip() and os.environ.get("SMTP_USER", "").strip() and os.environ.get("SMTP_PASSWORD", "").strip())
 
@@ -298,7 +308,7 @@ def _smtp_send(to: str, subject: str, text: str) -> None:
     from email.message import EmailMessage
 
     msg = EmailMessage()
-    msg["From"] = os.environ.get("EMAIL_FROM", "").strip() or os.environ["SMTP_USER"]
+    msg["From"] = mail_from() or os.environ["SMTP_USER"]
     msg["To"] = to
     msg["Subject"] = subject
     msg.set_content(text)
@@ -308,12 +318,10 @@ def _smtp_send(to: str, subject: str, text: str) -> None:
         smtp.send_message(msg)
 
 
-async def send_reset_email(to: str, code: str) -> bool:
-    """Email the reset code. The code is never written to the log."""
-    subject = "Arfa Safety password code"
-    text = f"Your Arfa Safety password code is {code}. It expires in 20 minutes."
+async def send_mail(to: str, subject: str, text: str) -> bool:
+    """Send one message from the domain. The body is never written to the log."""
     api_key = os.environ.get("RESEND_API_KEY", "").strip()
-    sender = os.environ.get("EMAIL_FROM", "").strip()
+    sender = mail_from()
     try:
         if api_key and sender:
             async with httpx.AsyncClient(timeout=10.0) as client:
@@ -323,15 +331,20 @@ async def send_reset_email(to: str, code: str) -> bool:
                     json={"from": sender, "to": [to], "subject": subject, "text": text},
                 )
             if resp.status_code >= 400:
-                logger.warning("Reset email not delivered (%s)", resp.status_code)
+                logger.warning("Email not delivered (%s)", resp.status_code)
                 return False
             return True
         if os.environ.get("SMTP_HOST", "").strip():
             await asyncio.to_thread(_smtp_send, to, subject, text)
             return True
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Reset email failed (%s)", type(exc).__name__)
+        logger.warning("Email failed (%s)", type(exc).__name__)
     return False
+
+
+async def send_reset_email(to: str, code: str) -> bool:
+    """Email the reset code. The code is never written to the log."""
+    return await send_mail(to, "Arfa Safety password code", f"Your Arfa Safety password code is {code}. It expires in 20 minutes.")
 
 
 @router.post("/auth/forgot")
@@ -677,11 +690,19 @@ async def notify_channels(user_ids: list[str], text: str, extra_phones: list[str
     """Send WhatsApp and SMS signed with the 4-digit id. SMS asks the gateway to show that id, not a mobile number."""
     if not user_ids and not extra_phones:
         return
-    rows = await db.users.find({"id": {"$in": user_ids}}, {"_id": 0, "phone": 1}).to_list(100) if user_ids else []
+    rows = await db.users.find({"id": {"$in": user_ids}}, {"_id": 0, "phone": 1, "email": 1}).to_list(100) if user_ids else []
     phones = collect_phones(rows, extra_phones)
-    if not phones:
+    emails = []
+    for row in rows:
+        addr = (row.get("email") or "").strip().lower()
+        if "@" in addr and not addr.endswith("@phone.arfasafety.invalid") and addr not in emails:
+            emails.append(addr)
+    if not phones and not emails:
         return
     body = signed_notice(text)
+    if emails and mail_configured():
+        for addr in emails:
+            await send_mail(addr, "Arfa Safety", body)
     token = os.environ.get("WHATSAPP_TOKEN", "").strip()
     phone_id = os.environ.get("WHATSAPP_PHONE_ID", "").strip()
     sms_url = os.environ.get("SMS_API_URL", "").strip()
