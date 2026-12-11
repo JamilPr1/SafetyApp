@@ -287,12 +287,60 @@ def _reset_hash(code: str) -> str:
     return hashlib.sha256(code.encode()).hexdigest()
 
 
+def mail_configured() -> bool:
+    if os.environ.get("RESEND_API_KEY", "").strip() and os.environ.get("EMAIL_FROM", "").strip():
+        return True
+    return bool(os.environ.get("SMTP_HOST", "").strip() and os.environ.get("SMTP_USER", "").strip() and os.environ.get("SMTP_PASSWORD", "").strip())
+
+
+def _smtp_send(to: str, subject: str, text: str) -> None:
+    import smtplib
+    from email.message import EmailMessage
+
+    msg = EmailMessage()
+    msg["From"] = os.environ.get("EMAIL_FROM", "").strip() or os.environ["SMTP_USER"]
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg.set_content(text)
+    with smtplib.SMTP(os.environ["SMTP_HOST"], int(os.environ.get("SMTP_PORT", "587")), timeout=10) as smtp:
+        smtp.starttls()
+        smtp.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+        smtp.send_message(msg)
+
+
+async def send_reset_email(to: str, code: str) -> bool:
+    """Email the reset code. The code is never written to the log."""
+    subject = "Arfa Safety password code"
+    text = f"Your Arfa Safety password code is {code}. It expires in 20 minutes."
+    api_key = os.environ.get("RESEND_API_KEY", "").strip()
+    sender = os.environ.get("EMAIL_FROM", "").strip()
+    try:
+        if api_key and sender:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.post(
+                    "https://api.resend.com/emails",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json={"from": sender, "to": [to], "subject": subject, "text": text},
+                )
+            if resp.status_code >= 400:
+                logger.warning("Reset email not delivered (%s)", resp.status_code)
+                return False
+            return True
+        if os.environ.get("SMTP_HOST", "").strip():
+            await asyncio.to_thread(_smtp_send, to, subject, text)
+            return True
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Reset email failed (%s)", type(exc).__name__)
+    return False
+
+
 @router.post("/auth/forgot")
 async def forgot_password(body: ForgotIn):
-    """Always answers the same way. A code is stored only for a real account, and sent to that account's phone when a gateway exists."""
+    """Always answers the same way. A code is stored only for a real account, and emailed when a mail service is connected."""
     email = str(body.email).strip().lower()
-    user = await db.users.find_one({"email": email}, {"_id": 0, "id": 1, "role": 1, "phone": 1})
-    if user and user.get("role") != "child":
+    ready = mail_configured()
+    user = await db.users.find_one({"email": email}, {"_id": 0, "id": 1, "role": 1}) if ready else None
+    if ready and user and user.get("role") != "child":
         recent = await db.password_resets.find_one({"email": email}, {"_id": 0, "sent_at": 1})
         if not recent or recent.get("sent_at", now()) < now() - timedelta(minutes=1):
             code = f"{secrets.randbelow(1000000):06d}"
@@ -300,9 +348,8 @@ async def forgot_password(body: ForgotIn):
             await db.password_resets.insert_one({
                 "email": email, "code_hash": _reset_hash(code), "until": now() + timedelta(minutes=20), "sent_at": now(),
             })
-            if user.get("phone"):
-                await notify_channels([user["id"]], f"Password reset code {code}. It expires in 20 minutes.")
-    return {"ok": True}
+            await send_reset_email(email, code)
+    return {"ok": True, "channel": "email" if ready else "none"}
 
 
 @router.post("/auth/reset")

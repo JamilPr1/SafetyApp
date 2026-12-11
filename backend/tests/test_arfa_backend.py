@@ -83,7 +83,8 @@ class TestAuth:
     def test_forgot_hides_whether_the_email_exists(self):
         missing = requests.post(f"{API}/auth/forgot", json={"email": _unique("none")}, timeout=30)
         assert missing.status_code == 200
-        assert missing.json() == {"ok": True}
+        assert missing.json().get("ok") is True
+        assert "code" not in missing.json()
         bad = requests.post(f"{API}/auth/reset", json={"email": _unique("none"), "code": "000000", "password": "Passw0rd!"}, timeout=30)
         assert bad.status_code == 400
 
